@@ -212,69 +212,134 @@ the way.
 
 ### 3.8 Making a signed release
 
-Release builds are split across two roles so signing material never touches
-the build machine:
+Every block below is copy-paste as is: run them in order, in one terminal,
+inside `nix develop .#android` (it provides `keytool`, `apksigner`, `zipalign`
+and `adb`). The only value you ever type is the new version number in step 2.
+Nothing stores the keystore password; `keytool` and `apksigner` prompt for it.
 
-- **Build machine** (full Android toolchain, §3.1–3.6 or the Nix `.#android`
-  shell) produces an *unsigned* release APK.
-- **Signing machine** (holds the release keystore; needs only `apksigner`)
-  signs it, prompting for the keystore password each time — no password is
-  stored anywhere.
+The keystore lives on the machine that signs, never on a shared build server.
+If you build and sign on the same machine (the laptop), use the blocks as
+they are. For a split setup, see the end of this section.
 
-**One-time: create the release keystore** (any machine with a JDK; it lives
-on the signing machine only):
+**1. Set up variables** (every session; run from anywhere in the repo):
 
 ```sh
-keytool -genkeypair -v -keystore zink-release.jks \
-  -alias zink -keyalg RSA -keysize 2048 -validity 10000
-chmod 600 zink-release.jks
+cd "$(git rev-parse --show-toplevel)"
+KS="$HOME/.local/share/zink-signing/zink-release.jks"
+CONF=app/src-tauri/tauri.conf.json
+ID=$(sed -n 's/.*"identifier": *"\([^"]*\)".*/\1/p' "$CONF")
+UNSIGNED="$PWD/app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk"
+BT=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)
+echo "app id: $ID   keystore: $KS"
 ```
 
-The name/organization prompts build the certificate's Distinguished Name —
+**One-time: create the release keystore.** Refuses to overwrite an existing
+one. `keytool` asks for the password and the certificate's name fields:
+
+```sh
+[ -e "$KS" ] && echo "keystore exists: $KS (see 'Recreating' below)" || {
+  mkdir -p "$(dirname "$KS")" && chmod 700 "$(dirname "$KS")"
+  keytool -genkeypair -v -keystore "$KS" \
+    -alias zink -keyalg EC -groupname secp256r1 -validity 10000
+  chmod 600 "$KS"
+}
+```
+
+The name/organization fields build the certificate's Distinguished Name —
 cosmetic, immutable, and embedded (publicly readable) in every signed APK;
-a name or "zink" is fine. **Back the keystore up.** Android identifies the
-app by this certificate forever: lose it and every phone must
-uninstall/reinstall, wiping its device key — a new certificate, even one made
-from the same key, counts as a different app.
+a name or "zink" is fine. **Back up the keystore file and its password.**
+Android identifies the app by this certificate forever: lose either and every
+phone must uninstall and reinstall, wiping its device key. A new certificate,
+even one made from the same key, counts as a different app.
 
-**Per release:**
+**Recreating the keystore** (deliberately; every phone then needs the
+uninstall in step 5):
 
-1. Bump `version` in `app/src-tauri/tauri.conf.json`. Android derives
-   `versionCode` from it (major·1 000 000 + minor·1 000 + patch), and it must
-   increase or phones refuse the upgrade.
-2. Build machine — build unsigned, then confirm alignment (AGP aligns during
-   packaging; the check is belt-and-braces, using build-tools' zipalign):
+```sh
+rm -f "$KS"   # then rerun the create block above
+```
 
-   ```sh
-   (cd app/src-tauri && cargo tauri android build --apk --target aarch64)
-   APK=app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
-   "$ANDROID_HOME"/build-tools/*/zipalign -c -P 16 4 "$APK" && echo aligned
-   ```
+**2. Bump the version.** Android derives `versionCode` from it
+(major·1 000 000 + minor·1 000 + patch) and refuses an upgrade that doesn't
+increase it. Type the new version here, and nowhere else:
 
-3. Signing machine — fetch, sign (prompts for the keystore password), verify:
+```sh
+grep -m1 '"version"' "$CONF"                       # the current one
+NEW_VERSION=0.1.1
+sed -i "0,/\"version\": *\"[^\"]*\"/s//\"version\": \"$NEW_VERSION\"/" "$CONF"
+grep -m1 '"version"' "$CONF"                       # confirm
+```
 
-   ```sh
-   scp <build-machine>:<path-to>/app-universal-release-unsigned.apk .
-   nix shell nixpkgs#apksigner        # or: sdkmanager "build-tools;35.0.0"
-   apksigner sign --ks zink-release.jks --ks-key-alias zink \
-     --out zink-<version>.apk app-universal-release-unsigned.apk
-   apksigner verify --print-certs zink-<version>.apk
-   ```
+Skip this step on a first install or a reinstall after an uninstall. The
+version only has to increase for an in-place upgrade.
 
-4. Distribute: attach the APK to a GitHub release
-   (`gh release create v<version> zink-<version>.apk`); phones running
-   [Obtainium](https://github.com/ImranR98/Obtainium) pointed at the repo get
-   notified and can install updates. Serving over HTTP as in §3.7 works too —
-   either way upgrades are protected by Android's same-signature rule.
+**3. Build unsigned** (and check alignment: AGP already aligns when it
+packages, so the check is belt-and-braces):
 
-Signed releases upgrade in place (app data and device key survive). A
-**debug ↔ release switch** is a signature change: uninstall first, which
-wipes app data — the phone gets a fresh device identity and must re-pair
-(and be re-added to a relay allow-list, §5).
+```sh
+(cd app/src-tauri && cargo tauri android build --apk --target aarch64)
+"$BT"/zipalign -c -P 16 4 "$UNSIGNED" && echo aligned
+```
+
+**4. Sign and verify** (prompts for the keystore password):
+
+```sh
+VERSION=$(sed -n '0,/"version"/s/.*"version": *"\([^"]*\)".*/\1/p' "$CONF")
+SIGNED="$PWD/target/zink-$VERSION.apk"
+mkdir -p target
+"$BT"/apksigner sign --ks "$KS" --ks-key-alias zink --out "$SIGNED" "$UNSIGNED"
+"$BT"/apksigner verify --print-certs "$SIGNED"
+echo "signed: $SIGNED"
+```
+
+**5. Install over USB** (enable *Developer options → USB debugging* on the
+phone):
+
+```sh
+adb devices
+adb install -r "$SIGNED"
+```
+
+If it fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the phone's build was
+signed with a different key: a debug build, or a release from a keystore you
+have since recreated. Uninstall and install fresh. **This wipes app data**:
+the phone gets a new device identity and must re-pair (and be re-added to a
+relay allow-list, §5):
+
+```sh
+adb uninstall "$ID" && adb install "$SIGNED"
+```
+
+Until a release keystore exists, phones run **debug** builds signed by
+whichever machine built them (`~/.android/debug.keystore` is per machine), so
+a debug build from a different machine is also a signature change.
+
+**6. Distribute (optional):** attach the APK to a GitHub release, and phones
+running [Obtainium](https://github.com/ImranR98/Obtainium) pointed at the
+repo get notified and can install updates. Serving over HTTP as in §3.7 works
+too. Either way, upgrades are protected by Android's same-signature rule.
+
+```sh
+gh release create "v$VERSION" "$SIGNED"
+```
+
+**Split build/sign machines.** Run steps 1–3 on the build machine. Then, on
+the signing machine (needs only `apksigner`: `nix shell nixpkgs#apksigner`),
+set `KS` as in step 1 and fetch the unsigned APK. `BUILD` and `REPO` are the
+two values to fill in:
+
+```sh
+BUILD=zep; REPO=m/zink
+UNSIGNED="$PWD/app-universal-release-unsigned.apk"
+scp "$BUILD:$REPO/app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk" "$UNSIGNED"
+```
+
+Then run step 4 with `apksigner` instead of `"$BT"/apksigner`, and with
+`VERSION` set by hand, since there's no checkout.
 
 In-Gradle signing also works on a machine that holds the keystore: put a
 `keystore.properties` at `app/src-tauri/gen/android/` (the path is
-gitignored):
+gitignored). It does store the password in a file, which this flow avoids:
 
 ```properties
 keyAlias=zink
@@ -282,7 +347,7 @@ password=<keystore password>
 storeFile=/absolute/path/to/zink-release.jks
 ```
 
-Without it — the normal case — the release build emits
+Without it (the normal case), the release build emits
 `app-universal-release-unsigned.apk`.
 
 ## 4. Optional
