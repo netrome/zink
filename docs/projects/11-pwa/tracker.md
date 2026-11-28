@@ -19,7 +19,9 @@ The work is mostly plumbing:
 1. `zink-client`'s `client` module compiles and runs on `wasm32`. Today
    everything but the A6 spike is `cfg(not(target_family = "wasm"))`.
 2. Browser adapters behind the existing ports: an IndexedDB `Store` and
-   a browser keystore, plus clock, RNG, and spawn.
+   a browser keystore, plus clock, RNG, and spawn. Before that, the ports
+   drop their `Send` bounds and every shell runs the client on one
+   single-threaded runtime (decided 2026-11-28, below).
 3. The Tauri command layer (`app/src-tauri/src/lib.rs`, about 2k lines and
    43 commands) moves into a shared crate, so both shells call one
    implementation. The UI's single seam (`app/ui/src/invoke.rs`) gets a
@@ -53,11 +55,11 @@ The work is mostly plumbing:
 
 | Decision | Proposed resolution |
 |---|---|
-| `Send` bounds on ports | Every transport and store port returns `+ Send` futures, while browser handles (IndexedDB, JS promises) are `!Send`. **Keep the ports unchanged**: wasm32 is single-threaded, so the browser adapters wrap their JS handles in a `Send` shim, confined to `adapters/` with the soundness argument written once. The alternative, cfg-relaxing `Send` across the core, spreads `cfg` through every signature. Project 9 left this for the PWA project to settle; settle it in S1. |
+| `Send` bounds on ports | **Resolved 2026-11-28: drop them.** Ports lose `+ Send` on their futures and `Send + Sync` as supertraits (`'static` stays). The core's three spawns (serve loop, blob-push serve loop, per-request handler) become `spawn_local`, and **every edge runs the client on one single-threaded runtime**: current-thread tokio plus a `LocalSet` natively, the browser's event loop in WASM. Both shells share one runtime model, with no `Send` shim, no `unsafe`, and no `cfg`-split port signatures. Rejected alternatives: a `Send` shim in the browser adapters (an `unsafe` soundness argument that lives forever), and a `MaybeSend` alias (two runtime models, with native multi-threaded and the browser not). The iroh adapter's internal `tokio::spawn`s handle only iroh types and stay as they are; iroh itself runs fine on a current-thread runtime. CPU-heavy work (hashing and encrypting image blobs) now blocks the client thread while it runs; move it to `spawn_blocking` **only if that shows up in practice**. |
 | Who serves the app | The **app host is a trusted role**, distinct from the relay role even when one operator runs both: whoever serves the JS can exfiltrate keys, just as whoever builds the APK can. Tenet 5 constrains *relays*; co-hosting the app is an operator choice, and the docs must say plainly what it trusts. Recorded in the new ADR. |
 | How a relay serves the app | **Reverse proxy, no relay code.** The browser already requires TLS in front of the relay, so one origin serves both: `/relay*` and the iroh-relay probes go to `--relay-port`, everything else is static files from the released PWA bundle. The relay binary gains nothing (dependency discipline). Revisit a built-in `--serve-app <dir>` only if proxy setup proves to be the real barrier. |
 | TLS for relays | **Terminated by the operator's reverse proxy**, as on the home relay today. ADR 0003's `tls: None` stays true of the binary; the ADR gains a note that a browser-reachable relay needs a proxied `https://` `relay_url`. Trust still rests on iroh keys, never on the webPKI cert. |
-| Command-layer sharing | **Extract into a shared crate** (e.g. `app/commands`), generic over a small edge port for what differs between shells: emit event, show notification, spawn. Duplicating the command layer is rejected outright, because two copies would drift on every UI slice. |
+| Command-layer sharing | **Extract into a shared crate** (e.g. `app/commands`) exposing one `dispatch(cmd, args)` that runs on the client's thread. It is generic over a small edge port for what differs between shells: emit event, show notification. Tauri reaches it from the client thread's channel; the browser calls it via `spawn_local`. Duplicating the command layer is rejected outright, because two copies would drift on every UI slice. |
 | Keystore at rest | **Parity with native**: plaintext in IndexedDB, as native is a plaintext file today. At-rest encryption remains the keystore follow-up for both shells. |
 | Testing browser adapters | Core logic is already covered natively on doubles. The open question is how to run the store contract suite against the IndexedDB adapter: `wasm-bindgen-test` in a headless browser (one new dev-dependency, plus a browser in the Nix dev shell) or `node --test` against a JS shim. Decide in S2. |
 | QR scanning | **Paste the `ZINK:` code** for v1; camera scanning (`BarcodeDetector`/`getUserMedia`) is a follow-up. |
@@ -83,36 +85,55 @@ The work is mostly plumbing:
 - **S0 · Spike: lift the gates.** Remove the `client`-module `cfg` gates
   and build for `wasm32-unknown-unknown`, to turn the grep-level blocker
   list into a compiler-verified one. Known blockers: `std::fs` in
-  `keystore.rs`/`state.rs`, spawn and `std::time` sites, the native-only
-  `iroh-relay` `test-utils` edge in `net.rs`, and `Send`. Confirm
-  `iroh-blobs` 0.103 works on wasm with a memory store. Output: the list,
-  plus any corrections to this proposal.
-- **S1 · `Client` compiles and runs on wasm32.** Add clock, RNG, and spawn
-  adapters for the browser, settle the `Send` decision, and cfg-gate the
-  native-only edges. CI builds the client for wasm (build plus clippy), so
-  a new `std::fs` in the core fails loudly. Retire `web/spike`.
-- **S2 · IndexedDB `Store`.** It passes the existing `store_contract!`
+  `keystore.rs`/`state.rs`, spawn and `std::time` sites, and the
+  native-only `iroh-relay` `test-utils` edge in `net.rs`. Also verify:
+  - `iroh-blobs` 0.103 works on wasm with a memory store;
+  - whether tokio's `LocalRuntime` is stable on the pinned toolchain (it
+    would replace the `LocalSet` wrapper);
+  - why the CLI's 13 `multi_thread` tests need it;
+  - that Tauri async commands require `Send` futures (the reason for S1's
+    client thread).
+
+  Output: the list, plus any corrections to this proposal.
+- **S1 · Native goes single-threaded; the `Send`s die.** Natively only,
+  with no behavior change, so the runtime model is proven before the WASM
+  work builds on it:
+  - drop `Send`/`Sync` from every port;
+  - the core's three spawns become `spawn_local`;
+  - the CLI runs current-thread tokio plus a `LocalSet`;
+  - the test kit gets a `LocalSet` wrapper for tests that open a `Client`;
+  - the Tauri shell owns the `Client` on one dedicated client thread, and
+    commands forward over a channel and await a oneshot.
+
+  The existing suites, the e2e tests, and an app smoke run are the
+  regression net.
+- **S2 · `Client` compiles and runs on wasm32.** Add clock, RNG, and spawn
+  adapters for the browser, and cfg-gate the native-only edges. CI builds
+  the client for wasm (build plus clippy), so a new `std::fs` in the core
+  fails loudly. Retire `web/spike`.
+- **S3 · IndexedDB `Store`.** It passes the existing `store_contract!`
   suite, with the test harness chosen as above.
-- **S3 · Browser keystore.** Store the key in IndexedDB, request
+- **S4 · Browser keystore.** Store the key in IndexedDB, request
   `storage.persist()`, and report clearly in the UI when persistence was
   denied.
 
 ### Phase B: the app runs in a browser
 
-- **S4 · Extract the command layer.** Move it from `src-tauri/src/lib.rs`
-  into a shared crate behind the edge port. Tauri becomes a thin adapter,
+- **S5 · Extract the command layer.** Move it from `src-tauri/src/lib.rs`
+  into a shared crate behind the edge port, as one `dispatch` running on
+  the client thread that S1 introduced. Tauri becomes a thin forwarder,
   with no behavior change. This is the largest slice and may split by
   command group.
-- **S5 · Web shell.** The UI's `invoke` dispatches to the commands
-  in-process, with subscriptions via `spawn_local`, notifications via the
-  Notification API while the app is open, and the periodic refresh. Add a
-  build script producing `app/dist-web/`.
-- **S6 · PWA packaging.** Manifest, icons, and a service worker that
+- **S6 · Web shell.** The UI's `invoke` calls `dispatch` in-process, with
+  subscriptions via `spawn_local`, notifications via the Notification API
+  while the app is open, and the periodic refresh. Add a build script
+  producing `app/dist-web/`.
+- **S7 · PWA packaging.** Manifest, icons, and a service worker that
   caches the app shell, so the app works offline and is installable.
 
 ### Phase C: in friends' hands
 
-- **S7 · Hosting guide and live run.** A copy-paste reverse-proxy recipe
+- **S8 · Hosting guide and live run.** A copy-paste reverse-proxy recipe
   serving relay and PWA on one origin, plus the PWA bundle as a release
   artifact. The live run is a browser ↔ Android conversation, text and
   image, through the home relay, including a pairing of browser and phone
