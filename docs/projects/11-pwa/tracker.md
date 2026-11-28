@@ -85,7 +85,7 @@ The work is mostly plumbing:
 | Command-layer sharing | **Extract into a shared crate** (e.g. `app/commands`) of typed async functions, one per command, generic over a small edge port for what differs between shells: emit event, show notification, window focus. Tauri keeps its `#[tauri::command]` functions as thin forwarders; the web shell maps the UI's command names onto the same functions and runs them via `spawn_local`. Duplicating the command layer is rejected outright, because two copies would drift on every UI slice. |
 | Onboarding a friend | **One artifact carries everything: the inviter's contact record.** It already names the inviter's relays, so a new user who scans it, or opens an invite link holding it, is offered those relays as their own home relays in the same step (S9), then has the inviter as a first contact. The invite link is the same record in a URL fragment (`https://<app>/#ZINK:…`), which the browser never sends to the app host (S10). Adopting is client policy and always a confirmed choice; no wire change. Starting simple: offered only to a user with no home relay yet, and no "don't share my relay" switch, because a record must name its relays to be reachable at all. Who may actually register stays the relay's call (its allow-list), and a refusal already surfaces as such. |
 | Keystore at rest | **Parity with native**: plaintext in IndexedDB, as native is a plaintext file today. At-rest encryption remains the keystore follow-up for both shells. |
-| Testing browser adapters | Core logic is already covered natively on doubles. The open question is how to run the store contract suite against the IndexedDB adapter: `wasm-bindgen-test` in a headless browser (one new dev-dependency, plus a browser in the Nix dev shell) or `node --test` against a JS shim. Decide in S3. |
+| Testing browser adapters | Core logic is already covered natively on doubles. The open question is how to run the store contract suite against the IndexedDB adapter: `wasm-bindgen-test` in a headless browser (one new dev-dependency, plus a browser in the Nix dev shell) or `node --test` against a JS shim. S0 showed Node 22 runs the wasm client as is, timers and real relay networking included, so only IndexedDB itself needs a browser or a shim. Decide in S3. |
 | QR scanning | **Camera scanning is in scope** (S7): adding a friend is the first thing a new user does. The camera is `getUserMedia`; decoding needs a bundled decoder, because the built-in `BarcodeDetector` is missing on iOS Safari, Firefox, and most desktop Chrome (to confirm on devices). Proposed: a pure-Rust decoder (e.g. `rqrr`) compiled into the UI's WASM, one new dependency, justified by there being no platform decoder on the phones we most want to onboard. Pasting the `ZINK:` code stays as the fallback. |
 
 ## Constraints fixed by canon
@@ -108,15 +108,42 @@ The work is mostly plumbing:
 
 ### Phase A: the core runs in a browser
 
-- **S0 · Spike: lift the gates.** Remove the `client`-module `cfg` gates
-  and build for `wasm32-unknown-unknown`, to turn the grep-level blocker
-  list into a compiler-verified one. Known blockers: `std::fs` in
-  `keystore.rs`/`state.rs`, spawn and `std::time` sites, and the
-  native-only `iroh-relay` `test-utils` edge in `net.rs`. Also verify
-  that `iroh-blobs` 0.103 *runs* on wasm with a memory store and its GC
-  timer (it compiles).
+- **S0 · Spike: lift the gates.** ✅ 2026-11-28, in a scratch copy (no
+  product code changed). With the `cfg` gates removed, the whole client
+  builds for `wasm32-unknown-unknown` after two changes, and the same
+  changes pass the native client and CLI suites unmodified:
+  - `iroh-blobs` takes `default-features = false`. Its default `fs-store`
+    pulls tokio's `net` (mio), which does not build on wasm; the client
+    only ever uses the memory store. With that, the native-only
+    dependency table can become unconditional.
+  - `PushBlob::push` and `FetchBlob::fetch` in the iroh adapter are the
+    only two `Send` errors; the local-task bridge fixes both, with no
+    `cfg` split.
 
-  Output: the list, plus any corrections to this proposal.
+  **The compiler finds nothing else, because the remaining blockers
+  compile and fail only when run.** Probed as wasm under Node 22:
+
+  | Site (non-test) | On wasm |
+  |---|---|
+  | `std::fs` in `keystore.rs`, `adapters/fs_store.rs` | every call returns `Unsupported` |
+  | `std::process::id()` in `adapters/fs_store.rs` | panics |
+  | `Instant::now()`, `SystemTime::now()` in `adapters/system_clock.rs` | panic |
+  | three `tokio::spawn`s in `adapters/iroh.rs` | panic (no runtime), so `IrohTransport::bind` panics |
+
+  Everything else is already clean: `state.rs` has no `std::fs` (it only
+  names `FsStore` as its default store), `SystemRng` works as is, the
+  serve loop already spawns through `n0_future`, and the `iroh-relay`
+  `test-utils` edge builds. `sync_address` returns an error on wasm (no
+  socket), which is correct.
+
+  **It runs.** With the three spawns swapped to `n0_future::task::spawn`,
+  the real `IrohTransport`, as wasm under Node, bound, dialed the
+  production relay's mailbox by key through `https://zink.blankfors.se`,
+  registered, pushed a 40 KB blob to its cache and fetched it back
+  identical — the bridge and the mailbox path together. `iroh-blobs`'
+  memory store keeps a tagged blob and its GC timer collects it once the
+  tag drops. Node is not a browser: the WebSocket path is browser-proven
+  (S1), the blob path there is still to see in S6.
 - **S1 · Mailboxes reachable by key.** Native only, so it is proven
   before the WASM work builds on it:
   - [x] `zink-relay` homes its mailbox endpoint on its embedded relay
@@ -147,12 +174,18 @@ The work is mostly plumbing:
   to the proxied `https://` one. A flag for the public URL it prints (and
   puts in its QR) belongs with S11.
 - **S2 · `Client` compiles and runs on wasm32.** Cfg-gate the native-only
-  edges and add the browser clock and RNG adapters. The `Clock` port's
+  edges and add the browser clock adapter. The `Clock` port's
   `Instant` becomes `n0_future::time::Instant` (`std`'s panics in a
   browser). In the iroh adapter, the three `tokio::spawn`s become
   `n0_future::task::spawn` and the blob fetch/push/observe calls get the
-  local-task bridge. CI builds the client for wasm (build plus clippy), so
-  a new `std::fs` in the core fails loudly. Retire `web/spike`.
+  local-task bridge. `iroh-blobs` drops its default features. No browser
+  RNG adapter is needed (S0). A wasm build does **not** catch a stray
+  `std::fs`, `Instant::now`, `SystemTime::now`, `tokio::spawn` or
+  `std::process::id` (they compile, S0), so the guard is clippy's
+  `disallowed-methods` in a `clippy.toml`, allowed only inside the native
+  adapters and `keystore.rs`; plus a wasm smoke under Node (bind,
+  register, blob round-trip against an in-process relay) run with the
+  slice checklist. Retire `web/spike`.
 - **S3 · IndexedDB `Store`.** It passes the existing `store_contract!`
   suite, with the test harness chosen as above. Two things ride along:
   - `TestStore` yields once per operation. `FsStore` never suspends but
