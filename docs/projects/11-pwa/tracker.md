@@ -14,19 +14,29 @@ in WASM, talking to the world only through HTTPS/wss relays. **Usable
 while open** is the bar: Web Push (wake-up while closed) is a follow-up
 project, not this one.
 
+**The PWA is the try-it-out door, not the flagship.** It exists so a
+friend can open a link and chat; the native app stays the client to
+graduate to (true p2p, durable keys, wake-up). Choices below lean on
+that: a lost browser identity is an accepted cost, and hardening that
+only matters for a long-lived web client is deferred. zink is also still
+pre-compatibility: stored formats and deployed relays may change freely,
+with no migrations.
+
 The work is mostly plumbing:
 
-1. `zink-client`'s `client` module compiles and runs on `wasm32`. Today
+1. A browser can reach a mailbox at all: the relay homes its mailbox
+   endpoint on its own embedded iroh relay server, and the client carries
+   a relay's `relay_url` into every mailbox dial. Neither is true today.
+2. `zink-client`'s `client` module compiles and runs on `wasm32`. Today
    everything but the A6 spike is `cfg(not(target_family = "wasm"))`.
-2. Browser adapters behind the existing ports: an IndexedDB `Store` and
-   a browser keystore, plus clock, RNG, and spawn. Before that, the ports
-   drop their `Send` bounds and every shell runs the client on one
-   single-threaded runtime (decided 2026-11-28, below).
-3. The Tauri command layer (`app/src-tauri/src/lib.rs`, about 2k lines and
+3. Browser adapters behind the existing ports: an IndexedDB `Store` and
+   a browser keystore, plus clock and RNG. The ports keep their `Send`
+   bounds; the browser adapters bridge the few non-`Send` futures.
+4. The Tauri command layer (`app/src-tauri/src/lib.rs`, about 2k lines and
    43 commands) moves into a shared crate, so both shells call one
    implementation. The UI's single seam (`app/ui/src/invoke.rs`) gets a
    second backend that calls it in-process.
-4. PWA packaging (manifest, shell-caching service worker, icons). The app
+5. PWA packaging (manifest, shell-caching service worker, icons). The app
    is a plain static bundle, deployed independently of any relay.
 
 ## What a browser device is (and isn't)
@@ -39,6 +49,13 @@ The work is mostly plumbing:
   with no `relay_url`, or a plain-`http://` one, is unreachable from a
   page served over HTTPS (mixed content). Those relays must surface as an
   honest "unreachable from this device" state, never as a silent drop.
+  In practice a browser user can message only contacts whose relays run
+  the S1 build behind an `https://` URL.
+- **One live instance per origin.** Two tabs (or a tab plus the installed
+  app) would be two endpoints with one key fighting over the home-relay
+  connection, and two writers on one store. The shell takes a Web Locks
+  lock at start; a second instance shows "zink is open elsewhere" and
+  does not open a `Client`.
 - **Serves only while open.** History, who-is, and re-wrap answers come
   from the tab; when it's closed the browser device is offline, and that
   is already a modelled state.
@@ -46,20 +63,26 @@ The work is mostly plumbing:
   person using the app from two origins is **two devices**. That fits the
   model: the existing pairing flow (`recognize_device`) links them, and no
   new identity concept is needed.
-- **Evictable storage.** The browser may drop the keystore. Mitigations:
-  ask for `navigator.storage.persist()`, and make device pairing the
-  recovery path (a recognized sibling re-wraps the backlog). No new
-  backup primitive.
+- **Evictable storage.** The browser may drop the keystore; Safari in
+  particular clears a site's storage after about a week without use
+  unless the app is installed to the home screen. Mitigations: ask for
+  `navigator.storage.persist()`, prompt to install, and make device
+  pairing the recovery path (a recognized sibling re-wraps the backlog).
+  A browser-only user with no sibling who gets evicted starts over with a
+  new key. **Accepted**: this is the try-out client, and the answer to
+  "I want to keep this identity" is the native app. No new backup
+  primitive.
 
 ## Decisions to scope
 
 | Decision | Proposed resolution |
 |---|---|
-| `Send` bounds on ports | **Resolved 2026-11-28: drop them.** Ports lose `+ Send` on their futures and `Send + Sync` as supertraits (`'static` stays). The core's three spawns (serve loop, blob-push serve loop, per-request handler) become `spawn_local`, and **every edge runs the client on one single-threaded runtime**: current-thread tokio plus a `LocalSet` natively, the browser's event loop in WASM. Both shells share one runtime model, with no `Send` shim, no `unsafe`, and no `cfg`-split port signatures. Rejected alternatives: a `Send` shim in the browser adapters (an `unsafe` soundness argument that lives forever), and a `MaybeSend` alias (two runtime models, with native multi-threaded and the browser not). The iroh adapter's internal `tokio::spawn`s handle only iroh types and stay as they are; iroh itself runs fine on a current-thread runtime. CPU-heavy work (hashing and encrypting image blobs) now blocks the client thread while it runs; move it to `spawn_blocking` **only if that shows up in practice**. |
-| Who serves the app | The **app host is a trusted role**, separate from the relay role: whoever serves the JS can steal keys, just as whoever builds the APK can. Tenet 5 constrains *relays*; the app host is a different party, even when one person happens to run both, and the docs must say plainly what it trusts. Recorded in the new ADR. |
+| `Send` bounds on ports | **Resolved 2026-11-28: keep them.** The ports and the native runtime stay exactly as shipped. Measured on wasm32 (iroh 1.0.2, iroh-blobs 0.103): iroh's bind, connect, stream, and router futures and `n0_future`'s sleep are already `Send`; only iroh-blobs' fetch/push/observe futures and JS promise futures (IndexedDB) are not. The browser adapters bridge those by running them on a local task and awaiting its handle (`n0_future::task::spawn(fut).await`, whose handle is `Send`): no `unsafe` in zink, no new dependency, no `cfg`-split port signatures. The bounds are nominal in a browser (there is one thread); the cost is one task hop per store or blob operation. Rejected: dropping `Send` everywhere, which would move the shipped native app onto a single-threaded runtime (blocking `FsStore` and image crypto stalling iroh, a Tauri client thread, a `LocalSet` around every client test) to solve a problem two adapters can absorb. |
+| Mailbox reachability | A mailbox is dialed **by key with the relay's URL as a hint**, the same way a peer is. The relay homes its mailbox endpoint on its own embedded relay server (loopback URL); the client passes the full relay spec (`mailbox#relay_url`) wherever it passes a mailbox dial string today, and `parse_dial` keeps the URL as a relay hint instead of discarding it. The outbox ledger stores the spec. Native keeps dialing the socket directly and gains the relay path as a fallback. No wire change: `RelayEntry` already carries both. |
+| Who serves the app | The **app host is a trusted role**, separate from the relay role, and trusted **more than an APK builder**: an APK is trusted once at install, the host on every page load, and it can serve one user different code at any time. Tenet 5 constrains *relays*; the app host is a different party, even when one person happens to run both, and the docs must say plainly what it trusts. One more reason native is the client to graduate to. Recorded in the new ADR. |
 | App hosting | **Resolved 2026-11-28: the app is detached from relays.** It is a plain static bundle (HTML, WASM, JS, manifest, service worker) that any HTTPS static host can serve. The relay neither serves nor knows about it, and the app has no privileged relay: it dials whatever relays the user's profile and contacts name. Hosting it next to a relay behind the same reverse proxy is a deployment choice, not a feature. |
 | TLS for relays | **Terminated by the operator's reverse proxy**, as on the home relay today. ADR 0003's `tls: None` stays true of the binary; the ADR gains a note that a browser-reachable relay needs a proxied `https://` `relay_url`. Trust still rests on iroh keys, never on the webPKI cert. |
-| Command-layer sharing | **Extract into a shared crate** (e.g. `app/commands`) exposing one `dispatch(cmd, args)` that runs on the client's thread. It is generic over a small edge port for what differs between shells: emit event, show notification. Tauri reaches it from the client thread's channel; the browser calls it via `spawn_local`. Duplicating the command layer is rejected outright, because two copies would drift on every UI slice. |
+| Command-layer sharing | **Extract into a shared crate** (e.g. `app/commands`) of typed async functions, one per command, generic over a small edge port for what differs between shells: emit event, show notification, window focus. Tauri keeps its `#[tauri::command]` functions as thin forwarders; the web shell maps the UI's command names onto the same functions and runs them via `spawn_local`. Duplicating the command layer is rejected outright, because two copies would drift on every UI slice. |
 | Keystore at rest | **Parity with native**: plaintext in IndexedDB, as native is a plaintext file today. At-rest encryption remains the keystore follow-up for both shells. |
 | Testing browser adapters | Core logic is already covered natively on doubles. The open question is how to run the store contract suite against the IndexedDB adapter: `wasm-bindgen-test` in a headless browser (one new dev-dependency, plus a browser in the Nix dev shell) or `node --test` against a JS shim. Decide in S2. |
 | QR scanning | **Paste the `ZINK:` code** for v1; camera scanning (`BarcodeDetector`/`getUserMedia`) is a follow-up. |
@@ -74,7 +97,8 @@ The work is mostly plumbing:
   passing untouched.
 - No protocol change is expected. `RelayEntry.relay_url` already carries
   the URL a browser needs. If scoping finds otherwise, it becomes a SPEC
-  §11 proposal first.
+  §11 proposal first. The relay *binary* does change (S1), so operators
+  redeploy; the outbox ledger format changes with no migration.
 - No Web Push, gossip, or new wake-up path. "Usable while open" is the
   whole bar.
 
@@ -86,33 +110,36 @@ The work is mostly plumbing:
   and build for `wasm32-unknown-unknown`, to turn the grep-level blocker
   list into a compiler-verified one. Known blockers: `std::fs` in
   `keystore.rs`/`state.rs`, spawn and `std::time` sites, and the
-  native-only `iroh-relay` `test-utils` edge in `net.rs`. Also verify:
-  - `iroh-blobs` 0.103 works on wasm with a memory store;
-  - whether tokio's `LocalRuntime` is stable on the pinned toolchain (it
-    would replace the `LocalSet` wrapper);
-  - why the CLI's 13 `multi_thread` tests need it;
-  - that Tauri async commands require `Send` futures (the reason for S1's
-    client thread).
+  native-only `iroh-relay` `test-utils` edge in `net.rs`. Also verify
+  that `iroh-blobs` 0.103 *runs* on wasm with a memory store and its GC
+  timer (it compiles).
 
   Output: the list, plus any corrections to this proposal.
-- **S1 · Native goes single-threaded; the `Send`s die.** Natively only,
-  with no behavior change, so the runtime model is proven before the WASM
-  work builds on it:
-  - drop `Send`/`Sync` from every port;
-  - the core's three spawns become `spawn_local`;
-  - the CLI runs current-thread tokio plus a `LocalSet`;
-  - the test kit gets a `LocalSet` wrapper for tests that open a `Client`;
-  - the Tauri shell owns the `Client` on one dedicated client thread, and
-    commands forward over a channel and await a oneshot.
+- **S1 · Mailboxes reachable by key.** Native only, so it is proven
+  before the WASM work builds on it:
+  - `zink-relay` homes its mailbox endpoint on its embedded relay server;
+  - mailbox dials (deposit, drain, subscribe, register, blob push/fetch)
+    carry the relay URL as a hint, and the outbox ledger stores the full
+    spec;
+  - a test dials a mailbox with the socket hint withheld, relay URL only.
 
-  The existing suites, the e2e tests, and an app smoke run are the
-  regression net.
-- **S2 · `Client` compiles and runs on wasm32.** Add clock, RNG, and spawn
-  adapters for the browser, and cfg-gate the native-only edges. CI builds
-  the client for wasm (build plus clippy), so a new `std::fs` in the core
-  fails loudly. Retire `web/spike`.
+  Done when the A6 spike page registers and drains against the real
+  `zink-relay` binary behind an HTTPS reverse proxy.
+- **S2 · `Client` compiles and runs on wasm32.** Cfg-gate the native-only
+  edges and add the browser clock and RNG adapters. The `Clock` port's
+  `Instant` becomes `n0_future::time::Instant` (`std`'s panics in a
+  browser). In the iroh adapter, the three `tokio::spawn`s become
+  `n0_future::task::spawn` and the blob fetch/push/observe calls get the
+  local-task bridge. CI builds the client for wasm (build plus clippy), so
+  a new `std::fs` in the core fails loudly. Retire `web/spike`.
 - **S3 · IndexedDB `Store`.** It passes the existing `store_contract!`
-  suite, with the test harness chosen as above.
+  suite, with the test harness chosen as above. Two things ride along:
+  - `TestStore` yields once per operation. `FsStore` never suspends but
+    IndexedDB always does, so read-modify-write sequences in
+    `ClientState` (e.g. `add_acks`) can interleave only in a browser; a
+    yielding double lets the native suite see it. Fix what it finds.
+  - Measure a history render of a long conversation (one read per
+    message); batch reads in the adapter only if it is slow.
 - **S4 · Browser keystore.** Store the key in IndexedDB, request
   `storage.persist()`, and report clearly in the UI when persistence was
   denied.
@@ -120,23 +147,28 @@ The work is mostly plumbing:
 ### Phase B: the app runs in a browser
 
 - **S5 · Extract the command layer.** Move it from `src-tauri/src/lib.rs`
-  into a shared crate behind the edge port, as one `dispatch` running on
-  the client thread that S1 introduced. Tauri becomes a thin forwarder,
-  with no behavior change. This is the largest slice and may split by
-  command group.
-- **S6 · Web shell.** The UI's `invoke` calls `dispatch` in-process, with
-  subscriptions via `spawn_local`, notifications via the Notification API
-  while the app is open, and the periodic refresh. Add a build script
-  producing `app/dist-web/`.
+  into a shared crate behind the edge port, as typed functions. Tauri's
+  commands become thin forwarders, with no behavior change. This is the
+  largest slice and may split by command group.
+- **S6 · Web shell.** The UI's `invoke` maps command names onto the shared
+  functions in-process, with subscriptions via `spawn_local`,
+  notifications via the Notification API while the app is open, and the
+  periodic refresh. The single-instance Web Locks guard lands here. Add a
+  build script producing `app/dist-web/`.
 - **S7 · PWA packaging.** Manifest, icons, and a service worker that
-  caches the app shell, so the app works offline and is installable.
+  caches the app shell, so the app works offline and is installable. A
+  new deploy must reach users: the worker activates a new version on the
+  next launch rather than serving the old shell indefinitely.
 
 ### Phase C: in friends' hands
 
 - **S8 · Hosting guide and live run.** The PWA bundle ships as a release
   artifact, with a copy-paste guide for serving it from any HTTPS static
   host. One example co-hosts it with a relay behind a single reverse
-  proxy, on separate hostnames or paths. The live run is a browser ↔ Android conversation, text and
+  proxy, on separate hostnames or paths. The relay half of the guide
+  covers WebSocket upgrade through the proxy and the address-discovery
+  port (a `relay_url` with no explicit port means clients expect it on
+  UDP 7842). The live run is a browser ↔ Android conversation, text and
   image, through the home relay, including a pairing of browser and phone
   as sibling devices.
 
@@ -151,6 +183,11 @@ The work is mostly plumbing:
   "a browser client needs a domain + cert, post-MVP" sentence.
 - **`docs/design/client-core.md`:** add the PWA edge to the shape diagram;
   update DEV-SETUP §2.
+- **`docs/design/transport.md`:** mailbox dials carry the relay URL; the
+  `Send` bounds hold on wasm via the adapter bridge. ADR 0004's "settled
+  with the PWA client" sentence points here.
+- **`docs/design/relay-lifecycle.md`:** the relay homes its own mailbox
+  endpoint.
 
 ## Follow-ups (not this project)
 
@@ -159,3 +196,6 @@ The work is mostly plumbing:
   the app installed to the home screen.
 - Camera QR scanning.
 - Keystore at-rest encryption, shared with native.
+- A Content-Security-Policy for the web shell. With a plaintext key in
+  IndexedDB, any script injection is a key theft; worth doing if the PWA
+  outgrows its try-out role.
