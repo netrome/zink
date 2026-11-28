@@ -9,6 +9,7 @@ use zink_protocol::{
 
 use crate::admission::{Admission, OpenToAll};
 use crate::store::{DEFAULT_MAX_MAILBOXES, MailboxStore};
+use crate::wake::{Landed, WakePolicy, WakeTarget};
 
 #[derive(Debug)]
 pub struct MailboxService<S, A = OpenToAll> {
@@ -19,6 +20,8 @@ pub struct MailboxService<S, A = OpenToAll> {
     admission: A,
     /// The hard ceiling on hosted mailboxes — see `DEFAULT_MAX_MAILBOXES`.
     max_mailboxes: usize,
+    /// Which wake URLs this relay will contact (operator policy).
+    wake_policy: WakePolicy,
 }
 
 impl<S: MailboxStore> MailboxService<S> {
@@ -29,6 +32,7 @@ impl<S: MailboxStore> MailboxService<S> {
             store,
             admission: OpenToAll,
             max_mailboxes: DEFAULT_MAX_MAILBOXES,
+            wake_policy: WakePolicy::Public,
         }
     }
 }
@@ -39,7 +43,13 @@ impl<S: MailboxStore, A: Admission> MailboxService<S, A> {
             store,
             admission,
             max_mailboxes,
+            wake_policy: WakePolicy::Public,
         }
+    }
+
+    pub fn with_wake_policy(mut self, wake_policy: WakePolicy) -> Self {
+        self.wake_policy = wake_policy;
+        self
     }
 
     /// Handle one request from `caller` — the key that authenticated the
@@ -47,21 +57,75 @@ impl<S: MailboxStore, A: Admission> MailboxService<S, A> {
     /// deposit fans the envelope into its recipients' registered mailboxes.
     /// A storage failure answers `Internal` — never a false acknowledgment.
     pub async fn handle(&self, caller: PublicKey, request: MailboxRequest) -> MailboxResponse {
+        self.handle_reporting(caller, request).await.0
+    }
+
+    /// [`Self::handle`], also reporting which mailboxes the request newly
+    /// stored an envelope in: what the edge's wake rule acts on. Reported
+    /// even when the request then fails part-way, because the sender's
+    /// retry will dedup against those mailboxes and report nothing.
+    pub async fn handle_reporting(
+        &self,
+        caller: PublicKey,
+        request: MailboxRequest,
+    ) -> (MailboxResponse, Vec<Landed>) {
+        let mut landed = Vec::new();
         let result = self
-            .dispatch(caller, request.op)
+            .dispatch(caller, request.op, &mut landed)
             .await
             .unwrap_or(MailboxResult::Error {
                 code: MailboxErrorCode::Internal,
             });
-        MailboxResponse::new(result)
+        (MailboxResponse::new(result), landed)
     }
 
-    async fn dispatch(&self, caller: PublicKey, op: MailboxOp) -> std::io::Result<MailboxResult> {
+    /// Where to wake `mailbox`, if it registered a URL this relay's policy
+    /// accepts. Policy is re-applied on every read, so an operator who
+    /// tightens it does not keep honouring URLs stored under the old one.
+    pub async fn wake_target(&self, mailbox: PublicKey) -> std::io::Result<Option<WakeTarget>> {
+        Ok(self
+            .store
+            .wake_url(mailbox)
+            .await?
+            .and_then(|wake| self.wake_policy.target(&wake)))
+    }
+
+    /// Whether `mailbox` still holds an envelope deposited at or before
+    /// `cursor`.
+    pub async fn undrained_through(
+        &self,
+        mailbox: PublicKey,
+        cursor: u64,
+    ) -> std::io::Result<bool> {
+        Ok(self
+            .store
+            .fetch(mailbox, 0)
+            .await?
+            .first()
+            .is_some_and(|(oldest, _)| *oldest <= cursor))
+    }
+
+    /// Drop a wake URL the far end reported dead.
+    pub async fn forget_wake(&self, mailbox: PublicKey) -> std::io::Result<()> {
+        self.store.set_wake_url(mailbox, None).await
+    }
+
+    async fn dispatch(
+        &self,
+        caller: PublicKey,
+        op: MailboxOp,
+        landed: &mut Vec<Landed>,
+    ) -> std::io::Result<MailboxResult> {
         Ok(match op {
-            MailboxOp::Register => {
+            MailboxOp::Register { wake } => {
                 if self.admits(caller).await? {
                     self.store.register(caller).await?;
-                    MailboxResult::Registered
+                    // A URL policy refuses is not stored, and the answer
+                    // says so: the mailbox is hosted either way.
+                    let wake = wake.filter(|wake| self.wake_policy.target(wake).is_some());
+                    let wake_accepted = wake.is_some();
+                    self.store.set_wake_url(caller, wake).await?;
+                    MailboxResult::Registered { wake_accepted }
                 } else {
                     // Honest refusal, not a false `Registered` (§handle): a
                     // caller told it is registered would sit waiting on mail
@@ -77,7 +141,12 @@ impl<S: MailboxStore, A: Admission> MailboxService<S, A> {
                 for recipient in envelope.core.recipients.clone() {
                     // A partial deposit answers Internal; the sender's retry
                     // is safe (dedup by id).
-                    self.store.append(recipient, (*envelope).clone()).await?;
+                    if let Some(cursor) = self.store.append(recipient, (*envelope).clone()).await? {
+                        landed.push(Landed {
+                            mailbox: recipient,
+                            cursor,
+                        });
+                    }
                 }
                 MailboxResult::Deposited { id }
             }
@@ -125,7 +194,9 @@ impl<S: MailboxStore, A: Admission> MailboxService<S, A> {
 #[cfg(test)]
 #[allow(non_snake_case)]
 mod tests {
-    use zink_protocol::{DeviceKey, KeyCommitment, MessageCore, MessageEnvelope, Versioned};
+    use zink_protocol::{
+        DeviceKey, KeyCommitment, MessageCore, MessageEnvelope, Versioned, WakeUrl,
+    };
 
     use super::*;
     use crate::store::{DEFAULT_MAILBOX_MAX_ITEMS, DEFAULT_MAILBOX_RETENTION, InMemoryStore};
@@ -184,7 +255,10 @@ mod tests {
         let recipient = device_key(2).public();
         let sender = device_key(1).public();
         service
-            .handle(recipient, MailboxRequest::new(MailboxOp::Register))
+            .handle(
+                recipient,
+                MailboxRequest::new(MailboxOp::Register { wake: None }),
+            )
             .await;
 
         // When
@@ -209,7 +283,10 @@ mod tests {
             .handle(device_key(1).public(), deposit(envelope))
             .await;
         service
-            .handle(recipient, MailboxRequest::new(MailboxOp::Register))
+            .handle(
+                recipient,
+                MailboxRequest::new(MailboxOp::Register { wake: None }),
+            )
             .await;
 
         // Then: registering afterwards does not resurrect the deposit
@@ -223,7 +300,10 @@ mod tests {
         let recipient = device_key(2).public();
         let sender = device_key(1).public();
         service
-            .handle(recipient, MailboxRequest::new(MailboxOp::Register))
+            .handle(
+                recipient,
+                MailboxRequest::new(MailboxOp::Register { wake: None }),
+            )
             .await;
 
         // When: the same envelope deposited twice (sender retry)
@@ -243,7 +323,10 @@ mod tests {
         let recipient = device_key(2).public();
         let sender = device_key(1).public();
         service
-            .handle(recipient, MailboxRequest::new(MailboxOp::Register))
+            .handle(
+                recipient,
+                MailboxRequest::new(MailboxOp::Register { wake: None }),
+            )
             .await;
         for body in [b"first".as_slice(), b"second".as_slice()] {
             service
@@ -267,7 +350,10 @@ mod tests {
         let service = service();
         let recipient = device_key(2).public();
         service
-            .handle(recipient, MailboxRequest::new(MailboxOp::Register))
+            .handle(
+                recipient,
+                MailboxRequest::new(MailboxOp::Register { wake: None }),
+            )
             .await;
         service
             .handle(
@@ -297,7 +383,17 @@ mod tests {
             async fn register(&self, _: PublicKey) -> std::io::Result<()> {
                 Err(std::io::Error::other("disk full"))
             }
-            async fn append(&self, _: PublicKey, _: MessageEnvelope) -> std::io::Result<()> {
+            async fn append(
+                &self,
+                _: PublicKey,
+                _: MessageEnvelope,
+            ) -> std::io::Result<Option<u64>> {
+                Err(std::io::Error::other("disk full"))
+            }
+            async fn set_wake_url(&self, _: PublicKey, _: Option<WakeUrl>) -> std::io::Result<()> {
+                Err(std::io::Error::other("disk full"))
+            }
+            async fn wake_url(&self, _: PublicKey) -> std::io::Result<Option<WakeUrl>> {
                 Err(std::io::Error::other("disk full"))
             }
             async fn fetch(
@@ -343,7 +439,10 @@ mod tests {
         let (b, c) = (device_key(2).public(), device_key(3).public());
         for mailbox in [b, c] {
             service
-                .handle(mailbox, MailboxRequest::new(MailboxOp::Register))
+                .handle(
+                    mailbox,
+                    MailboxRequest::new(MailboxOp::Register { wake: None }),
+                )
                 .await;
         }
 
@@ -366,7 +465,7 @@ mod tests {
         key: PublicKey,
     ) -> MailboxResult {
         service
-            .handle(key, MailboxRequest::new(MailboxOp::Register))
+            .handle(key, MailboxRequest::new(MailboxOp::Register { wake: None }))
             .await
             .result
     }
@@ -391,7 +490,12 @@ mod tests {
 
         // Then: refused honestly — never a false `Registered`, which would
         // leave the caller waiting on mail this relay will not hold.
-        assert_eq!(allowed, MailboxResult::Registered);
+        assert_eq!(
+            allowed,
+            MailboxResult::Registered {
+                wake_accepted: false
+            }
+        );
         assert_eq!(
             stranger,
             MailboxResult::Error {
@@ -412,8 +516,18 @@ mod tests {
 
         // Then: the disk ceiling holds — open registration alone bounds
         // nothing, which is the whole point of the backstop.
-        assert_eq!(first, MailboxResult::Registered);
-        assert_eq!(second, MailboxResult::Registered);
+        assert_eq!(
+            first,
+            MailboxResult::Registered {
+                wake_accepted: false
+            }
+        );
+        assert_eq!(
+            second,
+            MailboxResult::Registered {
+                wake_accepted: false
+            }
+        );
         assert_eq!(
             third,
             MailboxResult::Error {
@@ -434,7 +548,12 @@ mod tests {
 
         // Then: admitted — it takes no new slot. Refusing here would turn a
         // capacity limit into an outage for the people already using it.
-        assert_eq!(again, MailboxResult::Registered);
+        assert_eq!(
+            again,
+            MailboxResult::Registered {
+                wake_accepted: false
+            }
+        );
         assert_eq!(
             register(&service, device_key(2).public()).await,
             MailboxResult::Error {
@@ -492,7 +611,10 @@ mod tests {
         ));
         let mailbox = device_key(2).public();
         service
-            .handle(mailbox, MailboxRequest::new(MailboxOp::Register))
+            .handle(
+                mailbox,
+                MailboxRequest::new(MailboxOp::Register { wake: None }),
+            )
             .await;
         let count = (MAX_FETCH_PAGE_BYTES / (1 << 20)) + 3;
         for i in 0..count {
@@ -522,5 +644,122 @@ mod tests {
 
         // Then: every message is delivered across the pages
         assert_eq!(drained, count);
+    }
+
+    async fn register_with_wake<S: MailboxStore, A: Admission>(
+        service: &MailboxService<S, A>,
+        key: PublicKey,
+        wake: Option<&str>,
+    ) -> MailboxResult {
+        let wake = wake.map(|url| WakeUrl::new(url).unwrap());
+        service
+            .handle(key, MailboxRequest::new(MailboxOp::Register { wake }))
+            .await
+            .result
+    }
+
+    #[tokio::test]
+    async fn register__should_store_a_wake_url_policy_accepts() {
+        // Given
+        let service = service();
+        let key = device_key(2).public();
+
+        // When
+        let result = register_with_wake(&service, key, Some("https://push.example/fcm/t")).await;
+
+        // Then
+        assert_eq!(
+            result,
+            MailboxResult::Registered {
+                wake_accepted: true
+            }
+        );
+        let target = service.wake_target(key).await.unwrap().unwrap();
+        assert_eq!(target.url().as_str(), "https://push.example/fcm/t");
+    }
+
+    #[tokio::test]
+    async fn register__should_host_the_mailbox_and_say_so_when_it_refuses_the_wake_url() {
+        // Given
+        let service = service();
+        let key = device_key(2).public();
+
+        // When: a URL the default policy will not contact
+        let result = register_with_wake(&service, key, Some("http://127.0.0.1:9/wake")).await;
+
+        // Then: registered, honestly without a wake
+        assert_eq!(
+            result,
+            MailboxResult::Registered {
+                wake_accepted: false
+            }
+        );
+        assert!(service.wake_target(key).await.unwrap().is_none());
+        service
+            .handle(device_key(1).public(), deposit(envelope_to(&[key], b"x")))
+            .await;
+        assert_eq!(fetched_items(&service, key, 0).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn register__should_clear_the_wake_url_when_registering_without_one() {
+        // Given
+        let service = service();
+        let key = device_key(2).public();
+        register_with_wake(&service, key, Some("https://push.example/fcm/t")).await;
+
+        // When
+        register_with_wake(&service, key, None).await;
+
+        // Then
+        assert!(service.wake_target(key).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn wake_target__should_apply_the_current_policy_to_a_stored_url() {
+        // Given: a URL stored under a permissive policy
+        let store = InMemoryStore::new();
+        let key = device_key(2).public();
+        store.register(key).await.unwrap();
+        store
+            .set_wake_url(
+                key,
+                Some(WakeUrl::new("https://push.example/fcm/t").unwrap()),
+            )
+            .await
+            .unwrap();
+
+        // When: the relay now runs with wakes off
+        let service = MailboxService::new(store).with_wake_policy(WakePolicy::Off);
+
+        // Then
+        assert!(service.wake_target(key).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn handle_reporting__should_report_a_deposit_once_and_not_its_retry() {
+        // Given
+        let service = service();
+        let (b, unregistered) = (device_key(2).public(), device_key(3).public());
+        register(&service, b).await;
+        let request = deposit(envelope_to(&[b, unregistered], b"x"));
+
+        // When
+        let (_, first) = service
+            .handle_reporting(device_key(1).public(), request.clone())
+            .await;
+        let (_, retry) = service
+            .handle_reporting(device_key(1).public(), request)
+            .await;
+
+        // Then: only the hosted mailbox, only the first time
+        assert_eq!(
+            first,
+            [Landed {
+                mailbox: b,
+                cursor: 1
+            }]
+        );
+        assert!(retry.is_empty());
     }
 }

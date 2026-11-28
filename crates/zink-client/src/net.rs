@@ -10,7 +10,7 @@ use crate::ports::transport::{Dial, DialBlobs, Peer, Request};
 use zink_protocol::{
     MAILBOX_ALPN, MAX_RESPONSE_BYTES, MAX_SYNC_RESPONSE_BYTES, MailboxOp, MailboxRequest,
     MailboxResponse, MailboxResult, MessageEnvelope, RelayEntry, SyncOp, SyncRequest, SyncResponse,
-    SyncResult,
+    SyncResult, WakeUrl,
 };
 
 /// Bounded connect to a relay's mailbox endpoint — at its socket and, when
@@ -71,10 +71,27 @@ pub(crate) async fn connect_blobs<B: DialBlobs>(
 /// was never going to fill, forever, with no clue why. A refusal is operator
 /// policy (SPEC §5.3) and terminal for this relay, so it belongs in the
 /// error channel where the subscription loop and the CLI can report it.
-pub(crate) async fn register(connection: &impl Request, relay: &RelayEntry) -> Result<(), Error> {
+///
+/// `wake` is this device's wake URL, if it has one. A relay that hosts the
+/// mailbox but will not contact that URL is still a working relay, so that
+/// answer is logged rather than failed: mail arrives, only the wake is
+/// missing.
+pub(crate) async fn register(
+    connection: &impl Request,
+    relay: &RelayEntry,
+    wake: Option<&WakeUrl>,
+) -> Result<(), Error> {
     let relay = relay.mailbox.as_str();
-    match request(connection, MailboxOp::Register).await? {
-        MailboxResult::Registered => Ok(()),
+    let op = MailboxOp::Register {
+        wake: wake.cloned(),
+    };
+    match request(connection, op).await? {
+        MailboxResult::Registered { wake_accepted } => {
+            if wake.is_some() && !wake_accepted {
+                tracing::warn!(relay, "relay will not wake this device (its wake policy)");
+            }
+            Ok(())
+        }
         MailboxResult::Error {
             code: zink_protocol::MailboxErrorCode::Refused,
         } => Err(Error::MailboxRefused(relay.to_string())),

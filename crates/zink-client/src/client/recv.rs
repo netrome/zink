@@ -171,7 +171,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             &self.clock,
         )
         .await?;
-        net::register(&connection, relay).await?;
+        net::register(&connection, relay, self.config.wake_url.as_ref()).await?;
         self.drain_connection(relay, &connection, seen).await
     }
 
@@ -219,7 +219,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             &self.clock,
         )
         .await?;
-        net::register(&connection, relay).await?;
+        net::register(&connection, relay, self.config.wake_url.as_ref()).await?;
         tracing::info!(relay = relay.mailbox, "subscription live (registered)");
         // Catch up on what arrived while we were away *first* — incoming
         // messages take priority over retrying the outbox. Flushing before

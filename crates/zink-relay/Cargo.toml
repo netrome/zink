@@ -20,10 +20,19 @@ qrcode = { version = "0.14.1", default-features = false }
 # to name them; versions match iroh-relay's.
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal"] }
+# The wake sender's HTTPS client (project 12). Already compiled in via iroh,
+# with these same features; a direct dep only to name it. `url` likewise
+# (iroh's own URL type), for reading a wake URL's scheme and host.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+url = "2"
+# `net`: the wake sender resolves host names itself so it can refuse the
+# ones that point at private addresses.
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal", "net"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 zink-protocol = { version = "0.1.0", path = "../zink-protocol" }
 
 [dev-dependencies]
 n0-future = "0.3.2"
+# The wake sender's tests run a one-request HTTP server on loopback.
+tokio = { version = "1.52.3", features = ["io-util"] }

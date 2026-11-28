@@ -5312,10 +5312,12 @@ dependencies = [
  "n0-future",
  "qrcode",
  "rcgen",
+ "reqwest",
  "rustls",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "zink-protocol",
 ]
 

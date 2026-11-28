@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use zink_protocol::{MessageEnvelope, PublicKey};
+use zink_protocol::{MessageEnvelope, PublicKey, WakeUrl};
 
 use crate::clock::{SystemClock, WallClock};
 use crate::store::{DEFAULT_MAILBOX_RETENTION, MailboxStore};
@@ -138,19 +138,23 @@ impl<W: WallClock> MailboxStore for FsMailboxStore<W> {
         std::fs::create_dir_all(self.mailbox_dir(&mailbox))
     }
 
-    async fn append(&self, mailbox: PublicKey, envelope: MessageEnvelope) -> io::Result<()> {
+    async fn append(
+        &self,
+        mailbox: PublicKey,
+        envelope: MessageEnvelope,
+    ) -> io::Result<Option<u64>> {
         let _guard = self.lock.lock().unwrap();
         let dir = self.mailbox_dir(&mailbox);
         if !dir.is_dir() {
-            return Ok(()); // not registered — deliberate no-op
+            return Ok(None); // not registered — deliberate no-op
         }
         let items = self.live_items(&dir);
         let id = hex(&envelope.id().0);
         if items.iter().any(|item| item.id_hex == id) {
-            return Ok(()); // duplicate — idempotent retry
+            return Ok(None); // duplicate — idempotent retry
         }
         if items.len() >= self.max_items {
-            return Ok(()); // full mailbox — best-effort skip, never an error
+            return Ok(None); // full mailbox — best-effort skip, never an error
         }
         // Byte cap (R1): sizes come from the filesystem, so a mailbox full of
         // 1 MiB envelopes is bounded even well under the item cap.
@@ -160,7 +164,7 @@ impl<W: WallClock> MailboxStore for FsMailboxStore<W> {
             .map(|meta| meta.len())
             .sum();
         if held + envelope.to_bytes().len() as u64 > self.max_bytes {
-            return Ok(()); // over the byte cap — same best-effort skip
+            return Ok(None); // over the byte cap — same best-effort skip
         }
         // Cursor is a persistent per-mailbox high-water mark, NOT derived
         // from live items: a full drain (ack or TTL purge) must not reset it,
@@ -172,7 +176,35 @@ impl<W: WallClock> MailboxStore for FsMailboxStore<W> {
             deposited_ms: self.clock.now_ms(),
             id_hex: id,
         };
-        write_atomic(&dir.join(name.file_name()), &envelope.to_bytes())
+        write_atomic(&dir.join(name.file_name()), &envelope.to_bytes())?;
+        Ok(Some(cursor))
+    }
+
+    async fn set_wake_url(&self, mailbox: PublicKey, wake: Option<WakeUrl>) -> io::Result<()> {
+        let _guard = self.lock.lock().unwrap();
+        let dir = self.mailbox_dir(&mailbox);
+        if !dir.is_dir() {
+            return Ok(()); // not registered — deliberate no-op
+        }
+        let path = dir.join(WAKE_FILE);
+        match wake {
+            Some(wake) => write_atomic(&path, wake.as_str().as_bytes()),
+            None => match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        }
+    }
+
+    async fn wake_url(&self, mailbox: PublicKey) -> io::Result<Option<WakeUrl>> {
+        let _guard = self.lock.lock().unwrap();
+        match std::fs::read_to_string(self.mailbox_dir(&mailbox).join(WAKE_FILE)) {
+            // A file that no longer passes the bounds reads as "none": the
+            // device's next `Register` rewrites it.
+            Ok(url) => Ok(WakeUrl::new(url).ok()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     async fn fetch(
@@ -221,6 +253,10 @@ impl<W: WallClock> MailboxStore for FsMailboxStore<W> {
         Ok(self.mailbox_dir(&mailbox).is_dir())
     }
 }
+
+/// The mailbox's wake URL, as its raw string. Like `cursor`, it has no
+/// `.env` suffix, so `live_items` ignores it.
+const WAKE_FILE: &str = "wake";
 
 /// Write via temp file + rename so a crash never leaves a truncated item.
 /// (Same-directory rename is atomic on POSIX; the pid suffix keeps two
@@ -522,5 +558,62 @@ mod tests {
         assert_eq!(after[0].1.core.body, b"second");
 
         std::fs::remove_dir_all(&root).expect("clean up temp dir");
+    }
+
+    #[tokio::test]
+    async fn set_wake_url__should_persist_replace_and_clear() {
+        // Given
+        let root = temp_root("wake-url");
+        let (_, clock) = test_wall_clock();
+        let mailbox = DeviceKey::from_seed([2; 32]).public();
+        let url = |s: &str| Some(WakeUrl::new(s).unwrap());
+        {
+            let store = FsMailboxStore::with_clock(&root, DEFAULT_MAILBOX_RETENTION, clock.clone());
+            store.register(mailbox).await.unwrap();
+            store
+                .set_wake_url(mailbox, url("https://a.example/1"))
+                .await
+                .unwrap();
+            store
+                .set_wake_url(mailbox, url("https://a.example/2"))
+                .await
+                .unwrap();
+        }
+
+        // When: a fresh store over the same directory
+        let store = FsMailboxStore::with_clock(&root, DEFAULT_MAILBOX_RETENTION, clock);
+
+        // Then: the latest URL survived, and is not mistaken for an envelope
+        assert_eq!(
+            store.wake_url(mailbox).await.unwrap(),
+            url("https://a.example/2")
+        );
+        assert!(store.fetch(mailbox, 0).await.unwrap().is_empty());
+
+        // And: clearing is idempotent
+        store.set_wake_url(mailbox, None).await.unwrap();
+        store.set_wake_url(mailbox, None).await.unwrap();
+        assert_eq!(store.wake_url(mailbox).await.unwrap(), None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[tokio::test]
+    async fn set_wake_url__should_not_create_a_mailbox() {
+        // Given
+        let root = temp_root("wake-unregistered");
+        let (_, clock) = test_wall_clock();
+        let store = FsMailboxStore::with_clock(&root, DEFAULT_MAILBOX_RETENTION, clock);
+        let mailbox = DeviceKey::from_seed([2; 32]).public();
+
+        // When
+        store
+            .set_wake_url(mailbox, Some(WakeUrl::new("https://a.example/1").unwrap()))
+            .await
+            .unwrap();
+
+        // Then
+        assert!(!store.is_registered(mailbox).await.unwrap());
+        assert_eq!(store.wake_url(mailbox).await.unwrap(), None);
+        std::fs::remove_dir_all(&root).ok();
     }
 }
