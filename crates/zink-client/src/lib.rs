@@ -22,6 +22,8 @@ mod adapters;
 mod blobs;
 #[cfg(all(target_family = "wasm", feature = "browser-checks"))]
 pub mod browser_checks;
+#[cfg(target_family = "wasm")]
+pub mod browser_keystore;
 mod client;
 mod error;
 pub mod hex;

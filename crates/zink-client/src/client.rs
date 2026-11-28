@@ -159,6 +159,21 @@ impl Client<SystemClock, SystemClock> {
     }
 }
 
+/// The browser production constructor: the key and the state each live in
+/// an IndexedDB database of this origin.
+#[cfg(target_family = "wasm")]
+impl Client<SystemClock, SystemClock> {
+    /// Open, creating the key on first run — the browser sibling of the
+    /// native `open_or_create`. The key lives in the database `name`, the
+    /// state in `<name>.state`, as natively they are `<key-file>` and
+    /// `<key-file>.state/`.
+    pub async fn open_or_create(name: &str) -> Result<Self, Error> {
+        let device = crate::browser_keystore::load_or_create(name).await?;
+        let store = crate::adapters::idb_store::IdbStore::open(&format!("{name}.state")).await?;
+        Self::open_on(device, store, ClientConfig::default()).await
+    }
+}
+
 /// The production constructor for an edge that holds its own key and store
 /// — a browser shell, which has no key file and no state directory.
 impl<S: Store> Client<SystemClock, SystemClock, IrohTransport, SystemRng, S> {

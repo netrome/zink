@@ -42,6 +42,25 @@ async fn idb_store__should_keep_bytes_across_a_reopen() {
     browser_checks::idb_store__should_keep_bytes_across_a_reopen().await;
 }
 
+macro_rules! browser_checks {
+    ($($check:ident),* $(,)?) => {
+        $(
+            #[wasm_bindgen_test]
+            async fn $check() {
+                browser_checks::$check().await;
+            }
+        )*
+    };
+}
+
+browser_checks!(
+    keystore__should_load_the_key_it_created,
+    keystore__should_refuse_to_load_where_no_key_was_created,
+    keystore__should_reject_a_stored_seed_that_is_not_one,
+    client__should_reopen_as_the_same_device_with_its_state,
+    persistence__should_answer_and_stay_answered,
+);
+
 /// A history render is one read per message and an inbox render one
 /// listing over every stored message key. Measured at 2000 messages in
 /// headless Chromium (debug build): load ~270 ms, list ~10 ms — so the

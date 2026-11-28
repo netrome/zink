@@ -141,6 +141,10 @@ bounds are unchanged; three things moved inside them:
 - The store port has its browser adapter, `IdbStore` (IndexedDB). Its handle
   is not `Send`, so one task owns the database and the store is a channel to
   it — which settles the storage addendum's open question the same way.
+- The keystore stays outside the store port in the browser too:
+  `browser_keystore` keeps the seed in an IndexedDB database of its own,
+  plaintext like the native key file. At-rest encryption is still one
+  undecided follow-up for both.
 - "Nothing outside `adapters/` reads a real clock or touches the filesystem" is
   now enforced rather than audited: clippy, run for the wasm target, denies
   the calls that compile there but fail when run.

@@ -15,6 +15,7 @@ use rand_core::{OsRng, RngCore};
 use zink_protocol::{BlobDraft, BlobKind, DeviceKey};
 
 use crate::adapters::idb_store::IdbStore;
+use crate::browser_keystore::{self, Persistence};
 use crate::client::{Client, ClientConfig};
 use crate::error::Error;
 use crate::ports::store::{Get, Key, Put};
@@ -70,6 +71,78 @@ pub async fn idb_store__should_keep_bytes_across_a_reopen() {
         reopened.get(&key).await.expect("get"),
         Some(b"kept".to_vec())
     );
+}
+
+pub async fn keystore__should_load_the_key_it_created() {
+    // Given
+    let name = fresh_name("keystore");
+    let created = browser_keystore::load_or_create(&name)
+        .await
+        .expect("create");
+
+    // When
+    let again = browser_keystore::load_or_create(&name)
+        .await
+        .expect("load or create");
+    let loaded = browser_keystore::load(&name).await.expect("load");
+
+    // Then
+    assert_eq!(again.public(), created.public());
+    assert_eq!(loaded.public(), created.public());
+}
+
+pub async fn keystore__should_refuse_to_load_where_no_key_was_created() {
+    let result = browser_keystore::load(&fresh_name("empty-keystore")).await;
+    assert!(matches!(result, Err(Error::Keystore(_))));
+}
+
+pub async fn keystore__should_reject_a_stored_seed_that_is_not_one() {
+    // Given: a keystore database holding something that is no seed
+    let name = fresh_name("damaged-keystore");
+    let store = IdbStore::open(&name).await.expect("open");
+    store
+        .put(&Key::parse("device.key").expect("key"), b"not a seed")
+        .await
+        .expect("put");
+
+    // When
+    let result = browser_keystore::load_or_create(&name).await;
+
+    // Then: an error — never a panic, and never a silently replaced key
+    assert!(matches!(result, Err(Error::Keystore(_))));
+}
+
+/// A reload: the same name opens the same identity on the same state.
+pub async fn client__should_reopen_as_the_same_device_with_its_state() {
+    // Given
+    let name = fresh_name("reload");
+    let client = Client::open_or_create(&name).await.expect("first open");
+    let key = client.public_key();
+    client
+        .set_profile("ada", &[])
+        .await
+        .expect("set the profile");
+    client.close().await;
+
+    // When
+    let reopened = Client::open_or_create(&name).await.expect("reopen");
+
+    // Then
+    assert_eq!(reopened.public_key(), key);
+    assert_eq!(reopened.profile_name().await.as_deref(), Some("ada"));
+    reopened.close().await;
+}
+
+/// The browser's answer is its own; what must hold is that asking yields
+/// one, and that a later query agrees with it.
+pub async fn persistence__should_answer_and_stay_answered() {
+    // When
+    let requested = browser_keystore::request_persistence().await;
+    let queried = browser_keystore::persistence().await;
+
+    // Then
+    assert_ne!(requested, Persistence::Unsupported);
+    assert_eq!(queried, requested);
 }
 
 /// How long the store takes at conversation scale, in milliseconds: to

@@ -271,8 +271,13 @@ a map, not a contract.
   a channel to the one task that owns the database.
 - **The whole crate builds and runs on wasm32** (project 11 S2) except the two
   native-only modules, `keystore` (a key file) and `adapters/fs_store`, and the
-  `open*` constructors that use them. A browser edge holds its own key and store
-  and calls `Client::open_on`. What is *not* wasm-safe mostly still compiles
+  `open*` constructors that use them. The browser has its own pair:
+  `browser_keystore` (the seed in an IndexedDB database of its own) and a
+  `Client::open_or_create(name)` with the native one's name and signature —
+  key in database `name`, state in `<name>.state`. `Client::open_on` takes a
+  key and store the edge already holds. Browser storage is evictable;
+  `browser_keystore::request_persistence` asks the browser to keep it and
+  reports the answer. What is *not* wasm-safe mostly still compiles
   there and fails only when run (`std::fs`, `std::time`'s `now()`,
   `tokio::spawn`), so two things stand guard, both in `web/smoke/run.sh`:
   clippy for the wasm target with `crates/zink-client/clippy.toml`'s deny-list,

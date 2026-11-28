@@ -227,9 +227,25 @@ The work is mostly plumbing:
     conversations 9 ms. No batching needed; a budget test (load under
     2 s, list under 500 ms) is the tripwire. A slow phone will be several
     times slower, so this wants re-measuring on a device in S11.
-- **S4 · Browser keystore.** Store the key in IndexedDB, request
-  `storage.persist()`, and report clearly in the UI when persistence was
-  denied.
+- **S4 · Browser keystore.** ✅ 2026-11-28.
+  - [x] `browser_keystore` (wasm-only): the hex seed in an IndexedDB
+    database of its own, same format as the native key file. `load` and
+    `load_or_create`; a stored value that is not a seed is an error,
+    never a panic and never a silently replaced key.
+  - [x] `Client::open_or_create(name)` on wasm, same name and signature
+    as native: the key in database `name`, the state in `<name>.state`,
+    as natively they are `<key-file>` and `<key-file>.state/`. Clearing
+    state never touches identity.
+  - [x] `persistence()` and `request_persistence()` wrap
+    `navigator.storage.persisted()` / `.persist()` and answer `Granted`,
+    `Denied` or `Unsupported`. The lib only reports.
+  - [x] Browser tier: key round-trip, the two error cases, a reload
+    (same device, same profile), and the persistence answer.
+
+  Moved to S6, where there is a UI: showing a denied or unsupported
+  answer, and choosing when to ask (some browsers prompt, so from a user
+  gesture). `load_or_create` is check-then-create; the single-instance
+  lock in S6 is what makes that safe across tabs.
 
 ### Phase B: the app runs in a browser
 
@@ -240,8 +256,11 @@ The work is mostly plumbing:
 - **S6 · Web shell.** The UI's `invoke` maps command names onto the shared
   functions in-process, with subscriptions via `spawn_local`,
   notifications via the Notification API while the app is open, and the
-  periodic refresh. The single-instance Web Locks guard lands here. Add a
-  build script producing `app/dist-web/`.
+  periodic refresh. The single-instance Web Locks guard lands here, taken
+  before `Client::open_or_create` (S4's key creation relies on it). The
+  shell asks for storage persistence from a user gesture and says so
+  plainly when the answer is not `Granted`. Add a build script producing
+  `app/dist-web/`.
 - **S7 · Camera QR scanning.** The web shell answers the UI's existing
   `plugin:barcode-scanner|scan` and `cancel` commands with its own camera
   overlay (`<video>` preview, frames via a canvas to the decoder), so the
