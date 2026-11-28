@@ -1,0 +1,11 @@
+[Unit]
+Description=zink push gateway (wake POST -> FCM)
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/zink-push --service-account %h/zink-push/service-account.json --listen 127.0.0.1:4410
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,36 @@
+[package]
+name = "zink-push"
+version.workspace = true
+edition.workspace = true
+
+# The push gateway (project 12): turns a relay's empty wake POST into a
+# platform push. Every dependency below is already compiled into the
+# workspace through iroh and its relay server; none is new to the lockfile.
+[dependencies]
+# URL-safe base64 for the service-account JWT. Same version as zink-protocol.
+data-encoding = "2.11.0"
+# The inbound HTTP edge: one tiny HTTP/1 server, behind a reverse proxy.
+http-body-util = "0.1.3"
+hyper = { version = "1.10", features = ["server", "http1"] }
+hyper-util = { version = "0.1.20", features = ["tokio"] }
+# The outbound HTTPS client (Google's token endpoint and FCM), built as iroh
+# builds it; ring is the crypto provider, as in zink-relay.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+# RS256 for the service-account JWT.
+ring = "0.17"
+# The ring crypto provider for reqwest, and PEM decoding of the service
+# account's private key.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# The service-account file, Google's token response, and the FCM message.
+serde_json = "1"
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal", "net", "sync"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+# Raw-socket requests in the HTTP edge tests.
+tokio = { version = "1.52.3", features = ["io-util"] }
+# The relay's wake sender, for the smoke that runs the real relay → gateway
+# hop (tests/wake_path.rs).
+zink-relay = { path = "../zink-relay" }
+zink-protocol = { path = "../zink-protocol" }
