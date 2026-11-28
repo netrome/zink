@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use zink_protocol::{DeviceKey, MessageEnvelope, PublicKey};
 
-use crate::adapters::fs_store::FsStore;
+use crate::adapters::DefaultStore;
 use crate::adapters::iroh::IrohTransport;
 use crate::adapters::system_clock::SystemClock;
 use crate::adapters::system_rng::SystemRng;
 use crate::error::Error;
+#[cfg(not(target_family = "wasm"))]
 use crate::keystore;
 use crate::ports::clock::{Clock, WallClock};
 use crate::ports::rng::{Draw, Mint};
@@ -84,7 +85,7 @@ pub struct Client<
     W: WallClock = SystemClock,
     N: Transport = IrohTransport,
     R: Draw + Mint = SystemRng,
-    S = FsStore,
+    S = DefaultStore,
 > {
     device: DeviceKey,
     /// The network, behind ports (`crate::ports::transport`,
@@ -124,8 +125,9 @@ pub struct Client<
     reach: ReachLedger,
 }
 
-/// Production constructors: they read keys from disk and bind a real endpoint,
-/// so they always build a `Client<SystemClock, SystemClock>`.
+/// The native production constructors: they read keys from disk, keep state
+/// in the directory beside the key file, and bind a real endpoint.
+#[cfg(not(target_family = "wasm"))]
 impl Client<SystemClock, SystemClock> {
     /// Open with an existing key (the CLI path — `keygen` created it).
     pub async fn open(key_path: &str) -> Result<Self, Error> {
@@ -134,9 +136,9 @@ impl Client<SystemClock, SystemClock> {
 
     /// `open` with edge-injected tuning.
     pub async fn open_with(key_path: &str, config: ClientConfig) -> Result<Self, Error> {
-        Self::with_device(
+        Self::with_state(
             keystore::load(key_path)?,
-            key_path,
+            ClientState::open(key_path),
             config,
             SystemClock,
             SystemClock,
@@ -146,10 +148,27 @@ impl Client<SystemClock, SystemClock> {
 
     /// Open, creating the key on first run (the app path).
     pub async fn open_or_create(key_path: &str) -> Result<Self, Error> {
-        Self::with_device(
+        Self::with_state(
             keystore::load_or_create(key_path)?,
-            key_path,
+            ClientState::open(key_path),
             ClientConfig::default(),
+            SystemClock,
+            SystemClock,
+        )
+        .await
+    }
+}
+
+/// The production constructor for an edge that holds its own key and store
+/// — a browser shell, which has no key file and no state directory.
+impl<S: Store> Client<SystemClock, SystemClock, IrohTransport, SystemRng, S> {
+    /// Open on a device key and a store the caller already has, binding a
+    /// real endpoint. Where the key is kept is the caller's business.
+    pub async fn open_on(device: DeviceKey, store: S, config: ClientConfig) -> Result<Self, Error> {
+        Self::with_state(
+            device,
+            ClientState::new(store),
+            config,
             SystemClock,
             SystemClock,
         )
@@ -159,17 +178,16 @@ impl Client<SystemClock, SystemClock> {
 
 /// Constructors that bind the real network: they build an `IrohTransport`
 /// from the profile's home relays, fixing `N` while staying generic over the
-/// clocks (tests inject `TestClock`s and still dial real iroh).
-impl<C: Clock, W: WallClock + Clone> Client<C, W, IrohTransport> {
-    async fn with_device(
+/// clocks and the store.
+impl<C: Clock, W: WallClock + Clone, S: Store> Client<C, W, IrohTransport, SystemRng, S> {
+    async fn with_state(
         device: DeviceKey,
-        key_path: &str,
+        state: ClientState<S>,
         config: ClientConfig,
         clock: C,
         wall_clock: W,
     ) -> Result<Self, Error> {
         // State first: the endpoint homes to the profile's relay URLs (D0b).
-        let state = ClientState::open(key_path);
         let home_relays: Vec<String> = state
             .home_relay_entries()
             .await
@@ -223,7 +241,7 @@ impl<C: Clock, W: WallClock + Clone, N: Transport, S: Store> Client<C, W, N, Sys
 
 impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W, N, R, S> {
     /// Wire a client around an already-built transport — shared by
-    /// `with_device` (real iroh) and the test constructor (doubles).
+    /// `with_state` (real iroh) and the test constructor (doubles).
     async fn assemble(
         device: DeviceKey,
         state: ClientState<S>,

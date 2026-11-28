@@ -265,11 +265,19 @@ a map, not a contract.
   layer — layout, encoding, cross-key invariants — over `ports/store.rs`'s byte
   store (`Get`/`Put`/`Delete`/`List` under typed path-like keys). `FsStore` is the
   native adapter, byte-identical to the earlier direct-`std::fs` layout (a golden
-  test pins it); the PWA client brings an IndexedDB/OPFS adapter. Still gated
-  `#[cfg(not(target_family = "wasm"))]` with the rest of the native flows until
-  then. Async because the browser's backends are.
-- **WASM deps are target-scoped** (`wasm-bindgen` only for `wasm32`); the A6 spike
-  moves to a wasm-gated module so `web/spike/build.sh` keeps working.
+  test pins it); the PWA client brings an IndexedDB adapter. Async because the
+  browser's backends are.
+- **The whole crate builds and runs on wasm32** (project 11 S2) except the two
+  native-only modules, `keystore` (a key file) and `adapters/fs_store`, and the
+  `open*` constructors that use them. A browser edge holds its own key and store
+  and calls `Client::open_on`. What is *not* wasm-safe mostly still compiles
+  there and fails only when run (`std::fs`, `std::time`'s `now()`,
+  `tokio::spawn`), so two things stand guard, both in `web/smoke/run.sh`:
+  clippy for the wasm target with `crates/zink-client/clippy.toml`'s deny-list,
+  and the wasm smoke — two clients as wasm under Node, through a real relay.
+  `adapters/memory_store` is the store that smoke runs on.
+- **WASM deps are target-scoped** (`wasm-bindgen` only for `wasm32`, for the
+  smoke's entry point in `wasm_smoke.rs`).
 - **iroh with `default-features = false, features = ["tls-ring"]`** (the WASM-proven
   configuration) — also sufficient native, so all consumers share one iroh config.
 - Contacts remain `(key, relay entries)` — the ContactRecord wire format and QR

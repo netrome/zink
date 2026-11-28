@@ -173,19 +173,34 @@ The work is mostly plumbing:
   relay URL, so a browser-reachable relay's spec has to be edited by hand
   to the proxied `https://` one. A flag for the public URL it prints (and
   puts in its QR) belongs with S11.
-- **S2 · `Client` compiles and runs on wasm32.** Cfg-gate the native-only
-  edges and add the browser clock adapter. The `Clock` port's
-  `Instant` becomes `n0_future::time::Instant` (`std`'s panics in a
-  browser). In the iroh adapter, the three `tokio::spawn`s become
-  `n0_future::task::spawn` and the blob fetch/push/observe calls get the
-  local-task bridge. `iroh-blobs` drops its default features. No browser
-  RNG adapter is needed (S0). A wasm build does **not** catch a stray
-  `std::fs`, `Instant::now`, `SystemTime::now`, `tokio::spawn` or
-  `std::process::id` (they compile, S0), so the guard is clippy's
-  `disallowed-methods` in a `clippy.toml`, allowed only inside the native
-  adapters and `keystore.rs`; plus a wasm smoke under Node (bind,
-  register, blob round-trip against an in-process relay) run with the
-  slice checklist. Retire `web/spike`.
+- **S2 · `Client` compiles and runs on wasm32.** ✅ 2026-11-28.
+  - [x] The whole crate builds for wasm32; only `keystore` (a key file),
+    `adapters/fs_store` and the `open*` constructors over them are
+    native-only. `Client::open_on(device, store, config)` is the
+    constructor for an edge that holds its own key and store.
+  - [x] One clock for both targets: the `Clock` port's `Instant` is
+    `n0_future::time::Instant`, and `SystemClock` reads `n0_future::time`
+    (no separate browser clock adapter was needed).
+  - [x] In the iroh adapter the three `tokio::spawn`s are
+    `n0_future::task::spawn`, and blob push/fetch run on a task whose
+    handle crosses the port (`on_local_task`). `iroh-blobs` dropped its
+    default features.
+  - [x] `adapters/memory_store` (`MemoryStore`): an in-memory `Store` that
+    passes `store_contract!`. Not a production store; it is what the wasm
+    smoke runs on, since Node has no IndexedDB. Until S3 it is also the
+    wasm default store type, with nothing constructing a client on the
+    default there.
+  - [x] Guard: `crates/zink-client/clippy.toml` lists the calls that
+    compile for wasm32 but fail when run; `lib.rs` denies them on the wasm
+    target only. It has to be judged there: natively `n0_future`'s spawn
+    and clock *are* tokio's and `std`'s, the very paths it bans.
+  - [x] `web/smoke/run.sh`: wasm clippy, build, then two clients as wasm
+    under Node through a real `zink-relay`, reached by relay URL only —
+    register, send text plus a 48 KiB image, reopen on the same store,
+    drain, fetch the image. Node joined the dev shell; the per-slice
+    checklist in `AGENTS.md` runs it when `zink-client` is touched.
+  - [x] `web/spike`, `spike.rs` and the relay's `browser_spike` example
+    are retired; the smoke replaces them.
 - **S3 · IndexedDB `Store`.** It passes the existing `store_contract!`
   suite, with the test harness chosen as above. Two things ride along:
   - `TestStore` yields once per operation. `FsStore` never suspends but
@@ -259,12 +274,12 @@ The work is mostly plumbing:
   HTTPS `relay_url`.
 - **SPEC:** update the §11 client-scope row and the relay paragraph's
   "a browser client needs a domain + cert, post-MVP" sentence.
-- **`docs/design/client-core.md`:** add the PWA edge to the shape diagram;
-  update DEV-SETUP §2.
+- **`docs/design/client-core.md`:** add the PWA edge to the shape diagram
+  (S6). Its wasm paragraph and DEV-SETUP §2 are done with S2.
 - **`docs/design/transport.md`:** mailbox dials carry the relay URL (done
   with S1, with the identity rule in `relay-lifecycle.md` §2); the
-  `Send` bounds hold on wasm via the adapter bridge. ADR 0004's "settled
-  with the PWA client" sentence points here.
+  `Send` bounds hold on wasm via the adapter bridge (done with S2, with
+  an addendum to ADR 0004).
 - **SPEC, shipped-relay paragraph:** the relay homes its own mailbox
   endpoint (done with S1).
 

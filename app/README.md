@@ -30,7 +30,7 @@ with the CLI) or the command layer — never in `ui/`.
 ## Build pipeline
 
 No npm, no trunk: `ui/build.sh` = `cargo build --target wasm32-unknown-unknown`
-+ `wasm-bindgen` CLI into `dist/pkg/` (same flow as `web/spike`). Wired into
++ `wasm-bindgen` CLI into `dist/pkg/`. Wired into
 `beforeDevCommand`/`beforeBuildCommand` in `tauri.conf.json` (via
 `git rev-parse --show-toplevel`, because Android builds run hooks from a
 different cwd). Desktop: `cargo tauri dev` (needs system webkit2gtk). Android:

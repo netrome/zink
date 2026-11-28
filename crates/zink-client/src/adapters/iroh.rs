@@ -5,6 +5,7 @@
 //! parsers are here too (their string formats embed iroh's id/url encodings),
 //! callable from domain code as plain functions.
 
+use std::future::Future;
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -245,12 +246,16 @@ impl PushBlob for IrohBlobConn {
             .map_err(|e| ConnError(format!("stage blob: {e}")))?;
         let hash = Hash::from_bytes(blob.hash.0);
         let push = PushRequest::new(hash, ChunkRangesSeq::from_ranges([ChunkRanges::all()]));
-        staging
-            .remote()
-            .execute_push(self.connection.clone(), push)
-            .await
-            .map_err(|e| ConnError(format!("push: {e}")))?;
-        await_blob_complete(&staging, &self.connection, hash).await
+        let connection = self.connection.clone();
+        on_local_task(async move {
+            staging
+                .remote()
+                .execute_push(connection.clone(), push)
+                .await
+                .map_err(|e| ConnError(format!("push: {e}")))?;
+            await_blob_complete(&staging, &connection, hash).await
+        })
+        .await
     }
 }
 
@@ -260,11 +265,12 @@ impl FetchBlob for IrohBlobConn {
         hash: &zink_protocol::BlobHash,
     ) -> impl std::future::Future<Output = Result<Vec<u8>, ConnError>> + Send {
         let blob_hash = Hash::from_bytes(hash.0);
-        async move {
+        let connection = self.connection.clone();
+        on_local_task(async move {
             let store = MemStore::new();
             store
                 .remote()
-                .fetch(self.connection.clone(), blob_hash)
+                .fetch(connection, blob_hash)
                 .await
                 .map_err(|e| ConnError(format!("fetch blob: {e}")))?;
             store
@@ -273,9 +279,40 @@ impl FetchBlob for IrohBlobConn {
                 .await
                 .map(|bytes| bytes.to_vec())
                 .map_err(|e| ConnError(format!("read fetched blob: {e}")))
-        }
+        })
     }
 }
+
+/// Run one blob transfer on its own task and await its result. The ports
+/// promise `Send` futures; on wasm32 iroh-blobs' transfer futures are not
+/// (they box without the bound there), while a task's join handle is —
+/// so the transfer runs where it need not be `Send` and only the handle
+/// crosses the port. Natively the transfer is `Send` anyway and this is
+/// one task hop. A dropped caller detaches the task; it ends with its
+/// connection.
+///
+/// Not an `async fn` on purpose: the transfer is spawned before any future
+/// is returned, so the returned one holds the handle alone.
+fn on_local_task<T: Send + 'static>(
+    transfer: impl Future<Output = Result<T, ConnError>> + MaybeSend + 'static,
+) -> impl Future<Output = Result<T, ConnError>> + Send {
+    let task = n0_future::task::spawn(transfer);
+    async move {
+        task.await
+            .map_err(|e| ConnError(format!("blob transfer task: {e}")))?
+    }
+}
+
+/// `Send` where the runtime moves tasks between threads; nothing on wasm32,
+/// where there is one thread and `n0_future` spawns locally.
+#[cfg(not(target_family = "wasm"))]
+trait MaybeSend: Send {}
+#[cfg(not(target_family = "wasm"))]
+impl<T: Send> MaybeSend for T {}
+#[cfg(target_family = "wasm")]
+trait MaybeSend {}
+#[cfg(target_family = "wasm")]
+impl<T> MaybeSend for T {}
 
 /// Push completion is not acknowledged in-band (iroh-blobs 0.103), so
 /// confirm via an Observe request: wait until the relay reports the blob
@@ -464,7 +501,7 @@ fn inbound_blob_events(
         throttle: ThrottleMode::None,
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-    tokio::spawn(async move {
+    n0_future::task::spawn(async move {
         while let Some(message) = rx.recv().await {
             match message {
                 ProviderMessage::ClientConnected(msg) => {
@@ -491,7 +528,7 @@ fn inbound_blob_events(
                     // connection gets no close event from the provider, so
                     // its ledger entry goes here.
                     let ledger = ledger.clone();
-                    tokio::spawn(async move {
+                    n0_future::task::spawn(async move {
                         let admitted = answer_rx.await.unwrap_or(false);
                         if !admitted {
                             ledger.closed(connection_id);
@@ -524,7 +561,7 @@ fn inbound_blob_events(
                     // verified every chunk against `hash` on the way in.
                     let (store, up, ledger, mut updates) =
                         (store.clone(), up.clone(), ledger.clone(), msg.rx);
-                    tokio::spawn(async move {
+                    n0_future::task::spawn(async move {
                         while let Ok(Some(update)) = updates.recv().await {
                             if !matches!(update, RequestUpdate::Completed(_)) {
                                 continue;

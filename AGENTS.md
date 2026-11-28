@@ -67,7 +67,8 @@ For each slice:
 1. Briefly state it: what it adds, files touched, non-goals.
 2. Implement it.
 3. Run: `cargo fmt`; `cargo clippy --all-targets --all-features`; `cargo test`;
-   `node --test` (browser/SW modules only); build the WASM target when the client is touched.
+   `web/smoke/run.sh` when `zink-client` is touched (wasm32 clippy guard, build, and the
+   client run as wasm under Node against a real relay — a wasm *build* alone proves little).
 4. Show it running / tests passing.
 5. Update the current tracker, graduate any durable decision to design/decisions/SPEC,
    and update any docs whose behavior changed.

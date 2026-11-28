@@ -5,7 +5,7 @@ edition = "2024"
 
 # Standalone crate (outside the workspace, like the rest of app/): compiles
 # to WASM only, for the Tauri webview. Built by app/ui/build.sh into
-# app/dist/pkg/ — the same wasm-bindgen flow as web/spike (no extra tools).
+# app/dist/pkg/ — cargo plus the wasm-bindgen CLI, no extra tools.
 
 [lib]
 crate-type = ["cdylib"]

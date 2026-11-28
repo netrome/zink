@@ -1,0 +1,36 @@
+# This crate runs in a browser (wasm32) as well as natively. The calls below
+# all *compile* for wasm32 and fail only when run there — a panic, or an
+# `Unsupported` error from every filesystem call — so the wasm build cannot
+# catch them (project 11 S0). Clippy does, when run for the wasm target —
+# `lib.rs` denies these there and allows them natively, where the
+# native-only modules and the tests legitimately use them. Run by
+# `web/smoke/run.sh`.
+
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "panics in a browser; read time through the Clock port" },
+    { path = "std::time::SystemTime::now", reason = "panics in a browser; read time through the WallClock port" },
+    { path = "tokio::spawn", reason = "panics in a browser (no tokio runtime); use n0_future::task::spawn" },
+    { path = "tokio::task::spawn", reason = "panics in a browser (no tokio runtime); use n0_future::task::spawn" },
+    { path = "tokio::task::spawn_blocking", reason = "panics in a browser (no tokio runtime)" },
+    { path = "std::thread::spawn", reason = "panics in a browser (no threads)" },
+    { path = "std::thread::sleep", reason = "panics in a browser; wait through the Clock port" },
+    { path = "std::process::id", reason = "panics in a browser" },
+    { path = "std::fs::read", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::read_to_string", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::read_dir", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::write", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::create_dir", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::create_dir_all", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::remove_file", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::remove_dir", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::remove_dir_all", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::rename", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::copy", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::metadata", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::path::Path::exists", reason = "no filesystem in a browser; go through the Store port" },
+]
+
+disallowed-types = [
+    { path = "std::fs::File", reason = "no filesystem in a browser; go through the Store port" },
+    { path = "std::fs::OpenOptions", reason = "no filesystem in a browser; go through the Store port" },
+]

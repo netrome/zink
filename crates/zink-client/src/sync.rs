@@ -15,7 +15,7 @@ use zink_protocol::{
     SyncErrorCode, SyncOp, SyncRequest, SyncResponse, SyncResult,
 };
 
-use crate::adapters::fs_store::FsStore;
+use crate::adapters::DefaultStore;
 use crate::adapters::system_clock::SystemClock;
 use crate::client::Received;
 use crate::ports::clock::WallClock;
@@ -40,7 +40,7 @@ pub(crate) type DirectSink =
 /// the discretion: a caller whose key is not in the contact store (and isn't
 /// us) gets answers indistinguishable from "don't hold it" — declining and
 /// not-having look the same on the wire. Client policy, not protocol.
-pub(crate) struct SyncHandler<S = FsStore, W = SystemClock> {
+pub(crate) struct SyncHandler<S = DefaultStore, W = SystemClock> {
     state: ClientState<S>,
     /// This device's key: identifies "us" for the gate's self-allowance
     /// (self-dial is trivially "us"; D3 own-device sync rides the same

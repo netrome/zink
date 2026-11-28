@@ -11,7 +11,12 @@
 //! Doubles live in `clock/test_clock.rs`, one per port.
 
 use std::future::Future;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// A monotonic instant that exists on every target: `std`'s panics in a
+/// browser, so this is `n0_future`'s (tokio's natively, `web-time`'s on
+/// wasm). Opaque to the domain — only ever compared and subtracted.
+pub use n0_future::time::Instant;
 
 /// Monotonic time: elapsed measurement, backoff waits, and deadlines.
 pub trait Clock: Send + Sync + 'static {

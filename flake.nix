@@ -54,6 +54,9 @@
             pkgs.cargo-nextest
             pkgs.pkg-config
             pkgs.git
+            # Runs the wasm smoke (web/smoke/run.sh): the client compiled to
+            # wasm32, executed outside a browser.
+            pkgs.nodejs_22
           ];
 
           # ring (pulled in via iroh's tls-ring on wasm) compiles C, and gcc
@@ -113,7 +116,7 @@
         in
         {
           # `nix develop` — core crates, tests, clippy/fmt, and the WASM
-          # bundles (web/spike + app/ui). The common case.
+          # bundle (app/ui) and smoke (web/smoke). The common case.
           default = pkgs.mkShell {
             packages = coreBuildInputs;
             env = wasmEnv // {
@@ -122,7 +125,8 @@
             shellHook = ''
               echo "zink dev shell — rust $(rustc --version | cut -d' ' -f2), wasm-bindgen $(wasm-bindgen --version | cut -d' ' -f2)"
               echo "  cargo nextest run / clippy / fmt   — core crates"
-              echo "  ./web/spike/build.sh, ./app/ui/build.sh — WASM bundles"
+              echo "  ./web/smoke/run.sh — the client as wasm, against a real relay"
+              echo "  ./app/ui/build.sh   — the app UI WASM bundle"
               echo "  nix develop .#desktop | .#android  — app builds"
             '';
           };

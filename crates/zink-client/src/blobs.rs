@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use zink_protocol::{BlobHash, EncryptedBlob, PublicKey, RelayEntry};
 
-use crate::adapters::fs_store::FsStore;
+use crate::adapters::DefaultStore;
 use crate::error::Error;
 use crate::net;
 use crate::ports::clock::Clock;
@@ -46,7 +46,7 @@ impl Default for BlobLimits {
 /// renders from the cache the moment it arrives. Nothing here is on the
 /// wire: a declined peer sees a closed connection and falls back to the
 /// relay path.
-pub(crate) struct BlobGate<S = FsStore> {
+pub(crate) struct BlobGate<S = DefaultStore> {
     state: ClientState<S>,
     me: PublicKey,
     limits: BlobLimits,

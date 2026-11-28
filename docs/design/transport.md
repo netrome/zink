@@ -51,6 +51,14 @@ names an iroh type** (a one-glob audit), and no iroh type appears in any port
 signature. Async methods are RPITIT (`impl Future + Send`), as in
 `ports/clock.rs`.
 
+The `Send` bounds hold on wasm32 too, where the client also runs (project 11).
+iroh's own futures are `Send` there; iroh-blobs' transfer futures are not, so
+the adapter runs each blob push and fetch on its own task and hands only the
+task's handle — which is `Send` — back across the port (`on_local_task`). One
+implementation for both targets: natively it costs a task hop. For the same
+reason the adapter spawns through `n0_future::task`, never `tokio::spawn`,
+which panics in a browser.
+
 ```rust
 /// The full network capability, as one bound for `Client`'s type parameter.
 /// Blanket-implemented — nothing implements it by name; helpers take the

@@ -16,7 +16,7 @@ same Android SDK 34 / NDK 27.1. Three shells, layered so the common case is
 light:
 
 ```sh
-nix develop            # core + WASM: cargo build / nextest run / clippy / fmt, ./web/spike/build.sh
+nix develop            # core + WASM: cargo build / nextest run / clippy / fmt, ./web/smoke/run.sh
 nix develop .#desktop  # + webkit2gtk + tauri-cli — the Tauri desktop app
 nix develop .#android  # + JDK 21 + Android SDK/NDK + aarch64 target (x86_64-linux only)
 ```
@@ -58,7 +58,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --all --check
 ```
 
-## 2. WASM (browser client, `web/spike`)
+## 2. WASM (browser client)
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -70,7 +70,9 @@ crate version in `Cargo.lock` (currently 0.2.126) — check with
 `cargo tree -i wasm-bindgen` after dependency bumps, and reinstall the CLI to
 match.
 
-Build the browser spike bundle: `./web/spike/build.sh`.
+Also Node 22+, which runs the wasm smoke: `./web/smoke/run.sh` lints
+`zink-client` for wasm32, builds it, starts a `zink-relay` on loopback and
+runs two wasm clients through it.
 
 ## 3. Android (native phone client)
 
@@ -161,8 +163,8 @@ cargo tauri android build --debug --target aarch64
 ```
 
 The webview UI is a Leptos crate (`app/ui`, wasm32-only) compiled into
-`app/dist/pkg/` by `app/ui/build.sh` — the same `wasm-bindgen` CLI flow as
-`web/spike` (§2), no extra toolchain. `tauri.conf.json` runs the script
+`app/dist/pkg/` by `app/ui/build.sh` — the `wasm-bindgen` CLI of §2, no
+extra toolchain. `tauri.conf.json` runs the script
 automatically before `cargo tauri dev` / `build`; run it by hand after UI
 changes if you sideload APKs some other way. `app/dto` holds the command
 wire types shared by `app/src-tauri` and `app/ui`.

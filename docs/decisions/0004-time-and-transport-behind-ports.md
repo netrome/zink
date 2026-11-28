@@ -127,3 +127,17 @@ on the store futures are shared with the transport ports and settled with
 the PWA client. The adapters audit line now reads "no iroh type, real
 clock, timing entropy, or filesystem access outside `adapters/` — the
 keystore aside".
+
+## Addendum (2026-11-28): the ports on wasm32
+
+The client now also runs in a browser (project 11). The ports and their `Send`
+bounds are unchanged; three things moved inside them:
+
+- `Clock::now` returns `n0_future::time::Instant`, not `std`'s, whose `now()`
+  panics on wasm32. `SystemClock` reads `n0_future::time` and is the one clock
+  adapter for both targets.
+- The iroh adapter bridges iroh-blobs' transfer futures (not `Send` on wasm32)
+  through a task handle, and spawns via `n0_future::task` (transport.md §2).
+- "Nothing outside `adapters/` reads a real clock or touches the filesystem" is
+  now enforced rather than audited: clippy, run for the wasm target, denies
+  the calls that compile there but fail when run.

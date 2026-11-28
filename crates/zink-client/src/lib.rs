@@ -1,33 +1,39 @@
 //! Client core: everything "being a zink client" means — keystore,
 //! conversation state, send/recv flows, blob push/fetch. Shared by the CLI,
-//! the app, and (later, via the WASM build) the PWA. Edges own presentation
+//! the app, and the browser client: the whole crate builds and runs on
+//! wasm32 except the file keystore and the filesystem store. Edges own presentation
 //! and argument handling; this crate owns keys, state, and flows.
 //! See `docs/design/client-core.md`.
 
-#[cfg(not(target_family = "wasm"))]
+// The guard against calls that compile for wasm32 and fail only when run
+// there (`clippy.toml`). It can only be judged on the wasm target: natively
+// `n0_future`'s spawn and clock *are* tokio's and `std`'s, the very paths
+// it bans. `web/smoke/run.sh` runs clippy for wasm32.
+#![cfg_attr(
+    target_family = "wasm",
+    deny(clippy::disallowed_methods, clippy::disallowed_types)
+)]
+#![cfg_attr(
+    not(target_family = "wasm"),
+    allow(clippy::disallowed_methods, clippy::disallowed_types)
+)]
+
 mod adapters;
-#[cfg(not(target_family = "wasm"))]
 mod blobs;
-#[cfg(not(target_family = "wasm"))]
 mod client;
 mod error;
 pub mod hex;
 #[cfg(not(target_family = "wasm"))]
 pub mod keystore;
-#[cfg(not(target_family = "wasm"))]
 mod net;
-#[cfg(not(target_family = "wasm"))]
 mod ports;
-#[cfg(not(target_family = "wasm"))]
 mod reach;
-#[cfg(target_family = "wasm")]
-mod spike;
-#[cfg(not(target_family = "wasm"))]
 mod state;
-#[cfg(not(target_family = "wasm"))]
 mod sync;
+#[cfg(target_family = "wasm")]
+mod wasm_smoke;
 
-#[cfg(not(target_family = "wasm"))]
+pub use adapters::memory_store::MemoryStore;
 pub use client::{
     AvatarReceipt, Client, ClientConfig, Contact, ConversationSummary, DeviceEvidence, Disavowal,
     FlushReport, FriendView, HistoryMessage, Inbox, LastMessage, LearnedName, LensConflict,
@@ -37,5 +43,3 @@ pub use client::{
     WhoIsOutcome, is_op_frame, triage,
 };
 pub use error::Error;
-#[cfg(target_family = "wasm")]
-pub use spike::spike_register;

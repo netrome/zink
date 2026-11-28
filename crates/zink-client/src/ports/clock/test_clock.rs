@@ -8,7 +8,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use super::Instant;
 
 /// A hand-driven monotonic clock: `now` moves only on `advance`, and `sleep`
 /// resolves the moment an `advance` crosses its deadline — never by real

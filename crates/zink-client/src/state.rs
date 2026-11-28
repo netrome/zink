@@ -39,6 +39,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use crate::adapters::DefaultStore;
+#[cfg(not(target_family = "wasm"))]
 use crate::adapters::fs_store::FsStore;
 use crate::error::Error;
 use crate::ports::store::{Key, Segment, StorageError, Store};
@@ -51,11 +53,12 @@ use zink_protocol::{
 /// encoding, and the invariants that span keys. Cheap to clone — clones
 /// share the store.
 #[derive(Clone, Debug)]
-pub struct ClientState<S = FsStore> {
+pub struct ClientState<S = DefaultStore> {
     store: S,
 }
 
-impl ClientState {
+#[cfg(not(target_family = "wasm"))]
+impl ClientState<FsStore> {
     /// State lives next to the key file: `<key-file>.state/`.
     pub fn open(key_path: &str) -> Self {
         Self::new(FsStore::new(format!("{key_path}.state")))
