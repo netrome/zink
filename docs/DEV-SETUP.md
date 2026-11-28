@@ -70,9 +70,12 @@ crate version in `Cargo.lock` (currently 0.2.126) — check with
 `cargo tree -i wasm-bindgen` after dependency bumps, and reinstall the CLI to
 match.
 
-Also Node 22+, which runs the wasm smoke: `./web/smoke/run.sh` lints
-`zink-client` for wasm32, builds it, starts a `zink-relay` on loopback and
-runs two wasm clients through it.
+Also Chromium and a matching `chromedriver` (set `CHROMEDRIVER` to its path
+and `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner`),
+for the browser tier: `./web/smoke/run.sh` lints `zink-client` for wasm32,
+starts a `zink-relay` on loopback, and runs `crates/zink-client/tests/browser.rs`
+in headless Chromium — the IndexedDB store against the store contract, and two
+wasm clients through the relay. Add `-- --nocapture` to see its timings.
 
 ## 3. Android (native phone client)
 

@@ -1,7 +1,9 @@
 //! Client state I/O behind ports (project 9): a narrow, byte-level store
 //! under typed, path-like keys. Layout and encoding are the caller's
-//! (`ClientState`); a store only moves bytes. The production adapter is
-//! `crate::adapters::fs_store::FsStore`; the double is `TestStore`.
+//! (`ClientState`); a store only moves bytes. The production adapters are
+//! `crate::adapters::fs_store::FsStore` natively and
+//! `crate::adapters::idb_store::IdbStore` in a browser; the double is
+//! `TestStore`.
 //!
 //! The contract every implementation keeps (pinned by `contract`'s suite,
 //! run against each):
@@ -150,7 +152,7 @@ impl fmt::Display for StoreOp {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, all(target_family = "wasm", feature = "browser-checks")))]
 pub(crate) mod contract;
 #[cfg(test)]
 mod test_store;

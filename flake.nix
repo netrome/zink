@@ -54,9 +54,11 @@
             pkgs.cargo-nextest
             pkgs.pkg-config
             pkgs.git
-            # Runs the wasm smoke (web/smoke/run.sh): the client compiled to
-            # wasm32, executed outside a browser.
-            pkgs.nodejs_22
+            # The browser tier (web/smoke/run.sh): the client's wasm tests run
+            # in headless Chromium, driven by wasm-bindgen-test-runner (part
+            # of the wasm-bindgen CLI above).
+            pkgs.chromium
+            pkgs.chromedriver
           ];
 
           # ring (pulled in via iroh's tls-ring on wasm) compiles C, and gcc
@@ -65,6 +67,11 @@
           # the stdenv gcc — these are target-scoped env vars the `cc` crate
           # reads only for wasm32.
           wasmEnv = {
+            # `cargo test --target wasm32-unknown-unknown` hands each test
+            # binary to this runner, which serves it to the browser that
+            # CHROMEDRIVER launches (it finds `chromium` on PATH).
+            CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER = "wasm-bindgen-test-runner";
+            CHROMEDRIVER = "${pkgs.chromedriver}/bin/chromedriver";
             CC_wasm32_unknown_unknown = "${pkgs.llvmPackages.clang-unwrapped}/bin/clang";
             AR_wasm32_unknown_unknown = "${pkgs.llvmPackages.bintools-unwrapped}/bin/llvm-ar";
           };
@@ -125,7 +132,7 @@
             shellHook = ''
               echo "zink dev shell — rust $(rustc --version | cut -d' ' -f2), wasm-bindgen $(wasm-bindgen --version | cut -d' ' -f2)"
               echo "  cargo nextest run / clippy / fmt   — core crates"
-              echo "  ./web/smoke/run.sh — the client as wasm, against a real relay"
+              echo "  ./web/smoke/run.sh — the client as wasm in headless Chromium, against a real relay"
               echo "  ./app/ui/build.sh   — the app UI WASM bundle"
               echo "  nix develop .#desktop | .#android  — app builds"
             '';

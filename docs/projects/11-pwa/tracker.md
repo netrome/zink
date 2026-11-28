@@ -85,7 +85,7 @@ The work is mostly plumbing:
 | Command-layer sharing | **Extract into a shared crate** (e.g. `app/commands`) of typed async functions, one per command, generic over a small edge port for what differs between shells: emit event, show notification, window focus. Tauri keeps its `#[tauri::command]` functions as thin forwarders; the web shell maps the UI's command names onto the same functions and runs them via `spawn_local`. Duplicating the command layer is rejected outright, because two copies would drift on every UI slice. |
 | Onboarding a friend | **One artifact carries everything: the inviter's contact record.** It already names the inviter's relays, so a new user who scans it, or opens an invite link holding it, is offered those relays as their own home relays in the same step (S9), then has the inviter as a first contact. The invite link is the same record in a URL fragment (`https://<app>/#ZINK:…`), which the browser never sends to the app host (S10). Adopting is client policy and always a confirmed choice; no wire change. Starting simple: offered only to a user with no home relay yet, and no "don't share my relay" switch, because a record must name its relays to be reachable at all. Who may actually register stays the relay's call (its allow-list), and a refusal already surfaces as such. |
 | Keystore at rest | **Parity with native**: plaintext in IndexedDB, as native is a plaintext file today. At-rest encryption remains the keystore follow-up for both shells. |
-| Testing browser adapters | Core logic is already covered natively on doubles. The open question is how to run the store contract suite against the IndexedDB adapter: `wasm-bindgen-test` in a headless browser (one new dev-dependency, plus a browser in the Nix dev shell) or `node --test` against a JS shim. S0 showed Node 22 runs the wasm client as is, timers and real relay networking included, so only IndexedDB itself needs a browser or a shim. Decide in S3. |
+| Testing browser adapters | **Resolved in S3: `wasm-bindgen-test` in headless Chromium**, one new wasm-only dev-dependency plus Chromium and chromedriver in the Nix dev shell. Core logic stays covered natively on doubles; the browser tier runs only what a browser alone can prove: the store contract against the IndexedDB adapter, and the client end to end against a real relay. Node with an IndexedDB shim was rejected: it would test the shim. |
 | QR scanning | **Camera scanning is in scope** (S7): adding a friend is the first thing a new user does. The camera is `getUserMedia`; decoding needs a bundled decoder, because the built-in `BarcodeDetector` is missing on iOS Safari, Firefox, and most desktop Chrome (to confirm on devices). Proposed: a pure-Rust decoder (e.g. `rqrr`) compiled into the UI's WASM, one new dependency, justified by there being no platform decoder on the phones we most want to onboard. Pasting the `ZINK:` code stays as the fallback. |
 
 ## Constraints fixed by canon
@@ -142,8 +142,8 @@ The work is mostly plumbing:
   registered, pushed a 40 KB blob to its cache and fetched it back
   identical — the bridge and the mailbox path together. `iroh-blobs`'
   memory store keeps a tagged blob and its GC timer collects it once the
-  tag drops. Node is not a browser: the WebSocket path is browser-proven
-  (S1), the blob path there is still to see in S6.
+  tag drops. The same holds in a real browser: since S3 the smoke runs
+  in headless Chromium, blob round-trip included.
 - **S1 · Mailboxes reachable by key.** Native only, so it is proven
   before the WASM work builds on it:
   - [x] `zink-relay` homes its mailbox endpoint on its embedded relay
@@ -185,30 +185,48 @@ The work is mostly plumbing:
     `n0_future::task::spawn`, and blob push/fetch run on a task whose
     handle crosses the port (`on_local_task`). `iroh-blobs` dropped its
     default features.
-  - [x] `adapters/memory_store` (`MemoryStore`): an in-memory `Store` that
-    passes `store_contract!`. Not a production store; it is what the wasm
-    smoke runs on, since Node has no IndexedDB. Until S3 it is also the
-    wasm default store type, with nothing constructing a client on the
-    default there.
   - [x] Guard: `crates/zink-client/clippy.toml` lists the calls that
     compile for wasm32 but fail when run; `lib.rs` denies them on the wasm
     target only. It has to be judged there: natively `n0_future`'s spawn
     and clock *are* tokio's and `std`'s, the very paths it bans.
-  - [x] `web/smoke/run.sh`: wasm clippy, build, then two clients as wasm
-    under Node through a real `zink-relay`, reached by relay URL only —
-    register, send text plus a 48 KiB image, reopen on the same store,
-    drain, fetch the image. Node joined the dev shell; the per-slice
-    checklist in `AGENTS.md` runs it when `zink-client` is touched.
+  - [x] `web/smoke/run.sh` runs the guard and then the client as wasm
+    against a real `zink-relay`, reached by relay URL only: register, send
+    text plus a 48 KiB image, reopen on the same store, drain, fetch the
+    image. (Under Node at first; in headless Chromium since S3.) The
+    per-slice checklist in `AGENTS.md` runs it when `zink-client` is
+    touched.
   - [x] `web/spike`, `spike.rs` and the relay's `browser_spike` example
     are retired; the smoke replaces them.
-- **S3 · IndexedDB `Store`.** It passes the existing `store_contract!`
-  suite, with the test harness chosen as above. Two things ride along:
-  - `TestStore` yields once per operation. `FsStore` never suspends but
-    IndexedDB always does, so read-modify-write sequences in
-    `ClientState` (e.g. `add_acks`) can interleave only in a browser; a
-    yielding double lets the native suite see it. Fix what it finds.
-  - Measure a history render of a long conversation (one read per
-    message); batch reads in the adapter only if it is slow.
+- **S3 · IndexedDB `Store`.** ✅ 2026-11-28.
+  - [x] `adapters/idb_store` (`IdbStore`, wasm-only, the default store
+    there): one database, one object store, each key under its
+    `/`-joined path; `list` is a key-range query. The handle is not
+    `Send`, so one task owns the database and the store is a channel to
+    it. "A key is a value or a directory, never both" is decided inside
+    the write's own transaction, with no await between check and write.
+    Direct `web-sys`/`js-sys` (already in the tree via iroh); no
+    IndexedDB wrapper crate.
+  - [x] Harness: **`wasm-bindgen-test` in headless Chromium**
+    (`crates/zink-client/tests/browser.rs`, run by `web/smoke/run.sh`).
+    It runs the 12 `store_contract` clauses against `IdbStore`, a
+    reopen check, and the client smoke — now on IndexedDB. The checks
+    live in the crate behind a `browser-checks` feature
+    (`browser_checks.rs`), since the contract clauses are crate-private.
+    Chromium and chromedriver replaced Node in the dev shell; the
+    in-memory store and the Node runner from S2 are gone.
+  - [x] `TestStore` suspends once per operation. The suite itself stayed
+    green, because no test overlapped two updates; reading `ClientState`
+    for read-modify-write found four append-style updates that lose one
+    of two overlapping writers (`add_acks`, `add_lens_applied`,
+    `add_lens_channel`, `dismiss_key`). They now hold one update lock;
+    two new tests fail without it. Not covered: multi-key moves
+    (`replace_contact`, `move_person_member`) and read-modify-write
+    above `ClientState`, in `Client` — those are single user acts.
+  - [x] Measured, 2000 messages in headless Chromium (debug build):
+    write 816 ms, **load 269 ms** (one read per message), list
+    conversations 9 ms. No batching needed; a budget test (load under
+    2 s, list under 500 ms) is the tripwire. A slow phone will be several
+    times slower, so this wants re-measuring on a device in S11.
 - **S4 · Browser keystore.** Store the key in IndexedDB, request
   `storage.persist()`, and report clearly in the UI when persistence was
   denied.

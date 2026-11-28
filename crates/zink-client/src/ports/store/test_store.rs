@@ -9,6 +9,12 @@
 //! and `crashed_after(n)` is that store. A test walks every n an act
 //! spans, so a crash-ordering claim is checked at every point, not only
 //! the one a comment names.
+//!
+//! Every operation also **suspends once before it runs**. The filesystem
+//! store never suspends, so natively a read-modify-write across two store
+//! calls cannot be interleaved; the browser's IndexedDB always suspends,
+//! and there it can. Yielding here lets the native suite see what only a
+//! browser would otherwise show.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -98,14 +104,31 @@ impl Inner {
     }
 }
 
+/// Pending exactly once, then ready — hands the executor a chance to run
+/// whatever else is runnable, as a real asynchronous store does.
+async fn suspend_once() {
+    let mut suspended = false;
+    std::future::poll_fn(|cx| {
+        if suspended {
+            return std::task::Poll::Ready(());
+        }
+        suspended = true;
+        cx.waker().wake_by_ref();
+        std::task::Poll::Pending
+    })
+    .await
+}
+
 impl Get for TestStore {
     async fn get(&self, key: &Key) -> Result<Option<Vec<u8>>, StorageError> {
+        suspend_once().await;
         Ok(self.0.lock().unwrap().values.get(key).cloned())
     }
 }
 
 impl Put for TestStore {
     async fn put(&self, key: &Key, bytes: &[u8]) -> Result<(), StorageError> {
+        suspend_once().await;
         let mut inner = self.0.lock().unwrap();
         let fail = |detail: &str| StorageError {
             op: StoreOp::Put,
@@ -132,6 +155,7 @@ impl Put for TestStore {
 
 impl Delete for TestStore {
     async fn delete(&self, key: &Key) -> Result<(), StorageError> {
+        suspend_once().await;
         self.0.lock().unwrap().apply(Write::Delete(key.clone()));
         Ok(())
     }
@@ -139,6 +163,7 @@ impl Delete for TestStore {
 
 impl List for TestStore {
     async fn list(&self, dir: &Key) -> Result<Vec<Segment>, StorageError> {
+        suspend_once().await;
         let depth = dir.0.len();
         let mut children: Vec<Segment> = self
             .0

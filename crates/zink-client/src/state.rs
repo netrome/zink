@@ -55,6 +55,12 @@ use zink_protocol::{
 #[derive(Clone, Debug)]
 pub struct ClientState<S = DefaultStore> {
     store: S,
+    /// Held across a read-modify-write of one stored value, so two
+    /// updates in flight together cannot lose one of them. The store
+    /// promises nothing across calls, and an asynchronous one (the
+    /// browser's) lets other work run between the read and the write.
+    /// One lock for all such updates: they are rare and short.
+    updating: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -67,7 +73,10 @@ impl ClientState<FsStore> {
 
 impl<S> ClientState<S> {
     pub fn new(store: S) -> Self {
-        Self { store }
+        Self {
+            store,
+            updating: Default::default(),
+        }
     }
 
     /// The store underneath — for tests that reopen a client on the same
@@ -405,6 +414,7 @@ impl<S: Store> ClientState<S> {
             return Ok(());
         }
         let path = acks_path(conversation, message);
+        let _updating = self.updating.lock().await;
         let mut all = self.read(&path).await.map(parse_keys).unwrap_or_default();
         all.extend(keys.iter().copied());
         let bytes: Vec<u8> = all.iter().flat_map(|key| key.0).collect();
@@ -926,6 +936,7 @@ impl<S: Store> ClientState<S> {
     /// the wild-key popup — pure presentation policy, persisted so the
     /// popup doesn't nag every open. One hex key per line; idempotent.
     pub async fn dismiss_key(&self, key: &PublicKey) -> Result<(), Error> {
+        let _updating = self.updating.lock().await;
         let mut dismissed = self.dismissed_keys().await;
         if !dismissed.insert(*key) {
             return Ok(());
@@ -972,6 +983,7 @@ impl<S: Store> ClientState<S> {
     }
 
     pub async fn add_lens_channel(&self, id: MessageId) -> Result<(), Error> {
+        let _updating = self.updating.lock().await;
         let mut channels = self.lens_channels().await;
         if !channels.insert(id) {
             return Ok(());
@@ -992,6 +1004,7 @@ impl<S: Store> ClientState<S> {
     }
 
     pub async fn add_lens_applied(&self, id: MessageId) -> Result<(), Error> {
+        let _updating = self.updating.lock().await;
         let mut applied = self.lens_applied().await;
         if !applied.insert(id) {
             return Ok(());
@@ -1768,6 +1781,49 @@ mod tests {
             .await
             .unwrap();
         state.save_unreachable(&[([4; 32], 99)]).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_lens_applied__should_keep_both_when_two_updates_overlap() {
+        // Given: two arrival paths marking different ops applied at once
+        let state = ClientState::new(crate::ports::store::TestStore::new());
+        let (one, other) = (MessageId([1; 32]), MessageId([2; 32]));
+
+        // When
+        let (a, b) = tokio::join!(state.add_lens_applied(one), state.add_lens_applied(other));
+        a.expect("first update");
+        b.expect("second update");
+
+        // Then
+        assert_eq!(state.lens_applied().await, BTreeSet::from([one, other]));
+    }
+
+    #[tokio::test]
+    async fn add_acks__should_keep_both_when_two_updates_overlap() {
+        // Given: a store that suspends on every operation, as a browser's
+        // does — two updates to one message's acks in flight together
+        let state = ClientState::new(crate::ports::store::TestStore::new());
+        let (conversation, message) = (MessageId([1; 32]), MessageId([2; 32]));
+        let (first, second) = (device(1).public(), device(2).public());
+        let (one, other) = (BTreeSet::from([first]), BTreeSet::from([second]));
+
+        // When
+        let (a, b) = tokio::join!(
+            state.add_acks(conversation, message, &one),
+            state.add_acks(conversation, message, &other),
+        );
+        a.expect("first update");
+        b.expect("second update");
+
+        // Then: unioned, never replaced
+        let acks: BTreeSet<PublicKey> = state
+            .acks_in(conversation)
+            .await
+            .remove(&message)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        assert_eq!(acks, BTreeSet::from([first, second]));
     }
 
     fn device(seed: u8) -> DeviceKey {

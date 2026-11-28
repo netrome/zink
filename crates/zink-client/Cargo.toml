@@ -35,15 +35,41 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # (docs/design/transport.md §2).
 tokio = { version = "1", default-features = false, features = ["sync"] }
 
-# The wasm smoke's entry points (`wasm_smoke.rs`, run under Node by
-# `web/smoke/run.sh`).
+# The browser adapters (`adapters/idb_store.rs`). All three are already
+# compiled into every wasm build via iroh; direct deps to name their types.
 [target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
 wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "DomException",
+    "IdbDatabase",
+    "IdbFactory",
+    "IdbKeyRange",
+    "IdbObjectStore",
+    "IdbOpenDbRequest",
+    "IdbRequest",
+    "IdbTransaction",
+    "IdbTransactionMode",
+] }
 
-[dev-dependencies]
+[features]
+# Exposes `browser_checks` on wasm32: the store contract and the client
+# smoke as plain functions, for `tests/browser.rs` to run in a real browser
+# (`web/smoke/run.sh`). Never enabled in a shipped build.
+browser-checks = []
+
+[[test]]
+name = "browser"
+required-features = ["browser-checks"]
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 # A runtime for the async peer-sync tests (iroh's router needs tokio).
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # In-process iroh relay servers for the D0b by-key connectivity e2e
 # (`server` adds the server half on top of the regular dep above).
 iroh-relay = { version = "1.0.2", features = ["server"] }
+
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+# Runs `tests/browser.rs` in a headless browser. Must match the
+# `wasm-bindgen` version in Cargo.lock (0.3.x pairs with 0.2.(x+50)).
+wasm-bindgen-test = "0.3"

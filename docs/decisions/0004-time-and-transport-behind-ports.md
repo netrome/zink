@@ -138,6 +138,9 @@ bounds are unchanged; three things moved inside them:
   adapter for both targets.
 - The iroh adapter bridges iroh-blobs' transfer futures (not `Send` on wasm32)
   through a task handle, and spawns via `n0_future::task` (transport.md §2).
+- The store port has its browser adapter, `IdbStore` (IndexedDB). Its handle
+  is not `Send`, so one task owns the database and the store is a channel to
+  it — which settles the storage addendum's open question the same way.
 - "Nothing outside `adapters/` reads a real clock or touches the filesystem" is
   now enforced rather than audited: clippy, run for the wasm target, denies
   the calls that compile there but fail when run.

@@ -5,12 +5,17 @@
 //! test (named by the test, for adapters that need a unique location),
 //! plus whatever must live until the test ends (the fs adapter's temp-dir
 //! cleanup; `()` for the double).
+//!
+//! The clauses are plain async functions so a browser can run them too:
+//! the IndexedDB adapter exists only on wasm32, where `browser_checks`
+//! calls them one by one.
 
 #![allow(non_snake_case)]
 
 use super::{Delete, Get, Key, List, Put, Segment, Store};
 
 /// Expands to one `#[tokio::test]` per contract clause.
+#[cfg(test)]
 macro_rules! store_contract {
     ($fixture:path) => {
         $crate::ports::store::contract::store_contract!(@tests $fixture;
@@ -38,6 +43,7 @@ macro_rules! store_contract {
         )*
     };
 }
+#[cfg(test)]
 pub(crate) use store_contract;
 
 pub(crate) async fn get__should_return_none_for_an_absent_key(store: impl Get) {

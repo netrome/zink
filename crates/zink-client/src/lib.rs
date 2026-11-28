@@ -20,6 +20,8 @@
 
 mod adapters;
 mod blobs;
+#[cfg(all(target_family = "wasm", feature = "browser-checks"))]
+pub mod browser_checks;
 mod client;
 mod error;
 pub mod hex;
@@ -30,10 +32,9 @@ mod ports;
 mod reach;
 mod state;
 mod sync;
-#[cfg(target_family = "wasm")]
-mod wasm_smoke;
 
-pub use adapters::memory_store::MemoryStore;
+#[cfg(target_family = "wasm")]
+pub use adapters::idb_store::IdbStore;
 pub use client::{
     AvatarReceipt, Client, ClientConfig, Contact, ConversationSummary, DeviceEvidence, Disavowal,
     FlushReport, FriendView, HistoryMessage, Inbox, LastMessage, LearnedName, LensConflict,
