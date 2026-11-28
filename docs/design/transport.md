@@ -271,6 +271,15 @@ and endpoint config; `EndpointAddr` construction and relay-URL parsing;
 `open_bi`/`write_all`/`finish`/`read_to_end` mechanics; the `Router` plumbing
 feeding `accept()`; iroh-blobs staging, push, fetch, observe-until-complete.
 
+**A mailbox is dialed like a peer:** by key, with every route we know as a
+hint. Mailbox paths (deposit, drain, subscribe, register, blob push/fetch)
+take a `RelayEntry`, and the adapter's `mailbox_peer` turns it into a `Peer`
+carrying the socket from the mailbox dial string *and* the entry's relay URL.
+The relay homes its mailbox endpoint on its own relay server, so the URL
+alone reaches it — the only route for a client with no UDP (a browser), a
+fallback for any other. The domain still identifies a relay by its mailbox
+dial string; the URL never takes part in identity (relay-lifecycle.md §2).
+
 Local addressing (`endpoint.addr()`, used only to print CLI dial strings) is
 not a port — no domain logic branches on it, no double needs it. It becomes an
 inherent method on `IrohTransport`, surfaced through a production-only
@@ -404,7 +413,8 @@ In `zink-client`:
   QUIC path surviving relay shutdown.
 
 In `zink-cli` (whole-file or per-test labels): `walking_skeleton.rs` (every
-layer live, end to end), `images.rs` (real iroh-blobs streaming), and
+layer live, end to end — once at the mailbox's socket, once with the socket
+dead and only its relay URL to go by), `images.rs` (real iroh-blobs streaming), and
 outbox's queue-while-down/flush-on-return (a relay restarting at the same
 dial string). The relay crate's wire tests cover handshake/ALPN framing.
 

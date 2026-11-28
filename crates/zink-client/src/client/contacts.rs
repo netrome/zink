@@ -26,21 +26,21 @@ use super::Client;
 /// their mailboxes.
 pub struct Contact {
     pub keys: Vec<PublicKey>,
-    pub relays: Vec<String>,
+    pub relays: Vec<RelayEntry>,
 }
 
 impl Contact {
     /// `<pubkey-hex>@<relay>[,<relay>…]` — hex contains no `@`, so the
-    /// first `@` splits key from relay list. The raw escape hatch next to
-    /// named contacts.
+    /// first `@` splits key from relay list; each `<relay>` is a relay spec
+    /// (`dial[#relay-url]`). The raw escape hatch next to named contacts.
     pub fn parse(spec: &str) -> Result<Self, Error> {
         let (key_hex, relay_list) = spec.split_once('@').ok_or_else(|| {
             Error::InvalidInput("contact must be <pubkey>@<relay>[,<relay>...]".into())
         })?;
-        let relays: Vec<String> = relay_list.split(',').map(str::to_string).collect();
+        let relays: Vec<RelayEntry> = relay_list.split(',').map(RelayEntry::from_spec).collect();
         for relay in &relays {
             // Validate early, before any network work.
-            crate::adapters::iroh::parse_dial(relay)?;
+            crate::adapters::iroh::parse_dial(&relay.mailbox)?;
         }
         Ok(Contact {
             keys: vec![PublicKey(hex::parse32(key_hex)?)],
@@ -731,7 +731,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         };
         Contact {
             keys: record.keys.clone(),
-            relays: relays.into_iter().map(|entry| entry.mailbox).collect(),
+            relays,
         }
     }
 
@@ -865,7 +865,9 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             .ok_or_else(|| Error::InvalidRecord("no relays resolve for this contact".into()))?;
         let mut owed: BTreeMap<String, (usize, u64)> = BTreeMap::new();
         for entry in self.state.outbox().await {
-            let slot = owed.entry(entry.relay).or_insert((0, entry.created_ms));
+            let slot = owed
+                .entry(entry.relay.mailbox)
+                .or_insert((0, entry.created_ms));
             slot.0 += 1;
             slot.1 = slot.1.min(entry.created_ms);
         }
@@ -1197,8 +1199,8 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
 mod tests {
     use super::*;
     use crate::client::test_kit::{
-        befriend, chain, loop_client, loop_peer, mailbox_only, mailbox_spec, reopen, signed_record,
-        stored_under, temp_root,
+        befriend, chain, loop_client, loop_peer, mailbox_only, mailbox_spec, mailboxes, reopen,
+        signed_record, stored_under, temp_root,
     };
     use crate::ports::transport::Loopback;
     use zink_protocol::DeviceKey;
@@ -1259,7 +1261,10 @@ mod tests {
 
         // Then: subject-served relays beat newer hearsay; sealing keys come
         // strictly from the user-added record — the smuggled key is inert
-        assert_eq!(contact.relays, vec!["yy@203.0.113.2:2".to_string()]);
+        assert_eq!(
+            mailboxes(&contact.relays),
+            vec!["yy@203.0.113.2:2".to_string()]
+        );
         assert_eq!(contact.keys, vec![carol.public()]);
     }
 
@@ -1433,14 +1438,17 @@ mod tests {
 
         // Then: the override beats even the subject's own answer
         let contact = a.resolve_contact("carol").await.expect("resolve");
-        assert_eq!(contact.relays, vec![mailbox_spec(&relay_z)]);
+        assert_eq!(mailboxes(&contact.relays), vec![mailbox_spec(&relay_z)]);
         let status = a.relay_status("carol").await.expect("status");
         assert_eq!(status.source, RelaySource::Override);
 
         // And: clearing it (an empty list) falls back to subject-served
         a.set_relay_override("carol", &[]).await.expect("clear");
         let contact = a.resolve_contact("carol").await.expect("resolve");
-        assert_eq!(contact.relays, vec!["yy@203.0.113.2:2".to_string()]);
+        assert_eq!(
+            mailboxes(&contact.relays),
+            vec!["yy@203.0.113.2:2".to_string()]
+        );
         assert_eq!(
             a.relay_status("carol").await.expect("status").source,
             RelaySource::SubjectServed { received_ms: 1 }
@@ -1499,7 +1507,7 @@ mod tests {
         let status = a.relay_status("bob").await.expect("status");
         assert_eq!(status.source, RelaySource::Scanned);
         assert_eq!(
-            a.resolve_contact("bob").await.expect("resolve").relays,
+            mailboxes(&a.resolve_contact("bob").await.expect("resolve").relays),
             vec!["cc@203.0.113.7:7".to_string()]
         );
     }
@@ -1523,7 +1531,7 @@ mod tests {
         .expect("add");
         let message = zink_protocol::MessageId([7; 32]);
         a.state
-            .add_outbox(message, &mailbox_spec(&relay), message, 5)
+            .add_outbox(message, &mailbox_only(&mailbox_spec(&relay))[0], message, 5)
             .await
             .expect("owe");
 
@@ -1685,7 +1693,10 @@ mod tests {
         assert_eq!(contacts[0].0, "anna");
         assert_eq!(contacts[0].1, rescanned);
         let contact = a.resolve_contact("anna").await.expect("resolve");
-        assert_eq!(contact.relays, vec!["new@203.0.113.9:9".to_string()]);
+        assert_eq!(
+            mailboxes(&contact.relays),
+            vec!["new@203.0.113.9:9".to_string()]
+        );
     }
 
     #[tokio::test]
@@ -2310,7 +2321,7 @@ mod tests {
             .expect("recognize");
         let to_alice = vec![Contact {
             keys: vec![alice.public_key()],
-            relays: vec!["aa@203.0.113.9:9".to_string()],
+            relays: mailbox_only("aa@203.0.113.9:9"),
         }];
         // The relay route is fake — the send queues, but the sealed core
         // (with the laptop appended) is stored; hand it to alice directly.

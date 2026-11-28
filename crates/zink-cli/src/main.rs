@@ -521,6 +521,9 @@ async fn recv(args: &[String]) -> Result<(), String> {
             client.home_relays().await
         } else {
             given
+                .iter()
+                .map(|spec| RelayEntry::from_spec(spec))
+                .collect()
         }
     };
     if relays.is_empty() {
@@ -957,6 +960,9 @@ async fn listen(args: &[String]) -> Result<(), String> {
             client.home_relays().await
         } else {
             given
+                .iter()
+                .map(|spec| RelayEntry::from_spec(spec))
+                .collect()
         }
     };
     if relays.is_empty() {

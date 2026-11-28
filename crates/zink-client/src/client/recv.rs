@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use zink_protocol::{MailboxOp, MailboxResult, MessageEnvelope, OpenError};
+use zink_protocol::{MailboxOp, MailboxResult, MessageEnvelope, OpenError, RelayEntry};
 
 use crate::error::Error;
 use crate::net;
@@ -44,6 +44,7 @@ pub struct RecvReport {
 /// One relay that could not be drained this pass.
 #[derive(Debug)]
 pub struct RelayFailure {
+    /// The relay's mailbox dial string — its identity.
     pub relay: String,
     pub error: Error,
 }
@@ -56,7 +57,7 @@ pub struct Received {
     /// `None` for a **direct** arrival (D5): no relay was on the path, so
     /// blobs resolve through this device's own home-relay caches, which is
     /// where senders push them anyway (C3a).
-    pub relay: Option<String>,
+    pub relay: Option<RelayEntry>,
     pub body: Result<Vec<u8>, OpenError>,
 }
 
@@ -99,7 +100,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// failure is returned verbatim (the rest are logged) — with every relay
     /// down there is no partial result to protect, and edges keep rendering
     /// the precise message they always did.
-    pub async fn recv(&self, relays: &[String]) -> Result<RecvReport, Error> {
+    pub async fn recv(&self, relays: &[RelayEntry]) -> Result<RecvReport, Error> {
         // Concurrent per relay (De6d): De6a stopped one dead relay losing
         // another's mail, but left the *deadlines* additive — two relays with
         // the first down cost two `connect_timeout`s to drain one mailbox.
@@ -120,9 +121,9 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             match outcome {
                 Ok(batch) => received.extend(batch),
                 Err(error) => {
-                    tracing::warn!(relay, %error, "drain failed; other relays continue");
+                    tracing::warn!(relay = relay.mailbox, %error, "drain failed; other relays continue");
                     failed.push(RelayFailure {
-                        relay: relay.clone(),
+                        relay: relay.mailbox.clone(),
                         error,
                     });
                 }
@@ -159,7 +160,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// — is one relay's failure rather than the pass's.
     async fn drain_relay(
         &self,
-        relay: &str,
+        relay: &RelayEntry,
         seen: &std::sync::Mutex<BTreeSet<[u8; 32]>>,
     ) -> Result<Vec<Received>, Error> {
         let connection = net::connect(
@@ -184,16 +185,18 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// through more than one, so `on_new` can repeat a message another
     /// loop already delivered — storage dedups by id; edges that alert
     /// should dedup by `envelope.id()`.
-    pub async fn subscribe(&self, relay: &str, mut on_new: impl FnMut(Vec<Received>)) {
+    pub async fn subscribe(&self, relay: &RelayEntry, mut on_new: impl FnMut(Vec<Received>)) {
         let initial = Duration::from_secs(1);
         let mut backoff = initial;
         loop {
             match self.subscribe_once(relay, &mut on_new, &mut backoff).await {
                 Ok(()) => {}
-                Err(error) => tracing::warn!(relay, %error, "subscription dropped"),
+                Err(error) => {
+                    tracing::warn!(relay = relay.mailbox, %error, "subscription dropped")
+                }
             }
             let delay = jittered(backoff, &self.rng);
-            tracing::debug!(relay, ?delay, "reconnecting after backoff");
+            tracing::debug!(relay = relay.mailbox, ?delay, "reconnecting after backoff");
             self.clock.sleep(delay).await;
             backoff = backoff.saturating_mul(2).min(Duration::from_secs(60));
         }
@@ -204,7 +207,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// `Register`.
     async fn subscribe_once(
         &self,
-        relay: &str,
+        relay: &RelayEntry,
         on_new: &mut impl FnMut(Vec<Received>),
         backoff: &mut Duration,
     ) -> Result<(), Error> {
@@ -217,7 +220,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         )
         .await?;
         net::register(&connection, relay).await?;
-        tracing::info!(relay, "subscription live (registered)");
+        tracing::info!(relay = relay.mailbox, "subscription live (registered)");
         // Catch up on what arrived while we were away *first* — incoming
         // messages take priority over retrying the outbox. Flushing before
         // the drain would delay catch-up by the backlog's timeouts (10s per
@@ -233,7 +236,11 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         // second — tenet 5: relays are untrusted, and a buggy one does this).
         *backoff = Duration::from_secs(1);
         if !received.is_empty() {
-            tracing::info!(relay, count = received.len(), "drained (catch-up)");
+            tracing::info!(
+                relay = relay.mailbox,
+                count = received.len(),
+                "drained (catch-up)"
+            );
             // Heal before rendering (D0d): the edge's re-render then shows
             // the whole conversation, not an unthreadable orphan.
             self.auto_sync(&received).await;
@@ -257,7 +264,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                 .drain_connection(relay, &connection, &std::sync::Mutex::default())
                 .await?;
             tracing::info!(
-                relay,
+                relay = relay.mailbox,
                 count = received.len(),
                 elapsed = ?self.clock.now().duration_since(started),
                 "drained (nudge)"
@@ -281,7 +288,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// page's high-water mark, until a page comes back empty.
     async fn drain_connection(
         &self,
-        relay: &str,
+        relay: &RelayEntry,
         connection: &impl Request,
         seen: &std::sync::Mutex<BTreeSet<[u8; 32]>>,
     ) -> Result<Vec<Received>, Error> {
@@ -292,7 +299,8 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                 MailboxResult::Envelopes { items } => items,
                 other => {
                     return Err(Error::UnexpectedResponse(format!(
-                        "from {relay}: {other:?}"
+                        "from {}: {other:?}",
+                        relay.mailbox
                     )));
                 }
             };
@@ -310,7 +318,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             // this drain forever. Abandon it — don't loop on its input.
             if page_cursor <= after {
                 tracing::warn!(
-                    relay,
+                    relay = relay.mailbox,
                     "relay returned a non-advancing fetch page; abandoning it"
                 );
                 break;
@@ -341,7 +349,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                 }
                 received.push(Received {
                     envelope: item.envelope,
-                    relay: Some(relay.to_string()),
+                    relay: Some(relay.clone()),
                     body,
                 });
             }
@@ -369,7 +377,9 @@ mod tests {
     use super::*;
     use crate::adapters::system_clock::SystemClock;
     use crate::client::ClientConfig;
-    use crate::client::test_kit::{mailbox_spec, script_drain, sealed_for, test_device};
+    use crate::client::test_kit::{
+        mailbox_only, mailbox_spec, script_drain, sealed_for, test_device,
+    };
 
     use crate::ports::clock::TestClock;
     use crate::ports::rng::TestDraw;
@@ -422,7 +432,11 @@ mod tests {
 
         // When: draining both, the dead one first (the abort order that
         // used to lose the mail)
-        let relays = [dead_spec.clone(), mailbox_spec(&healthy)];
+        let relays = [
+            mailbox_only(&dead_spec),
+            mailbox_only(&mailbox_spec(&healthy)),
+        ]
+        .concat();
         let (report, ()) = tokio::join!(b.recv(&relays), async {
             clock.wait_for_sleepers(1).await;
             clock.advance(ClientConfig::default().connect_timeout);

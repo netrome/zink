@@ -209,6 +209,12 @@ pub(crate) fn mailbox_only(mailbox: &str) -> Vec<RelayEntry> {
     }]
 }
 
+/// The mailbox dial strings of `relays`, in order — a relay's identity, and
+/// what a relay-resolution test asserts on.
+pub(crate) fn mailboxes(relays: &[RelayEntry]) -> Vec<&str> {
+    relays.iter().map(|relay| relay.mailbox.as_str()).collect()
+}
+
 /// A relay's `Deposited` ack as exact frame bytes for a scripted conn
 /// (the id is an idempotency receipt; `deliver` matches any).
 pub(crate) fn deposited_frame() -> Vec<u8> {

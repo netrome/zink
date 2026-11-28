@@ -26,7 +26,7 @@ use iroh_blobs::store::GcConfig;
 use iroh_blobs::store::ProtectOutcome;
 use iroh_blobs::store::mem::MemStore;
 use n0_future::StreamExt;
-use zink_protocol::{BlobHash, DeviceKey, EncryptedBlob, PublicKey, SYNC_ALPN};
+use zink_protocol::{BlobHash, DeviceKey, EncryptedBlob, PublicKey, RelayEntry, SYNC_ALPN};
 
 use crate::error::Error;
 use crate::ports::transport::{
@@ -653,6 +653,24 @@ pub(crate) fn parse_dial(spec: &str) -> Result<Peer, Error> {
         relays: Vec::new(),
         sockets: vec![sock],
     })
+}
+
+/// A relay's mailbox endpoint as a dialable `Peer`: the socket from its dial
+/// string plus the same service's relay URL, when the entry carries one. The
+/// relay homes its mailbox endpoint on its own relay server, so the URL
+/// reaches it by key — the only route for a client with no UDP (a browser),
+/// a second route for any other.
+///
+/// The URL is a hint beside a socket that may work alone, so one that does
+/// not parse is left out rather than failing the dial.
+pub(crate) fn mailbox_peer(relay: &RelayEntry) -> Result<Peer, Error> {
+    let mut peer = parse_dial(&relay.mailbox)?;
+    if let Some(url) = &relay.relay_url
+        && parse_relay_url(url).is_ok()
+    {
+        peer.relays.push(url.clone());
+    }
+    Ok(peer)
 }
 
 /// A `Peer`'s iroh addressing: the key as the endpoint id, every relay URL

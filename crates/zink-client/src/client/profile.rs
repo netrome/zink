@@ -116,16 +116,15 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         self.state.device_label_meta().await.map(|(label, _)| label)
     }
 
-    /// The home relays' mailbox dial strings — what the mailbox paths
-    /// (recv, subscribe, register) dial.
-    pub async fn home_relays(&self) -> Vec<String> {
-        self.state.home_relays().await
+    /// The home relays — what the mailbox paths (recv, subscribe,
+    /// register) dial.
+    pub async fn home_relays(&self) -> Vec<RelayEntry> {
+        self.state.home_relay_entries().await
     }
 
     /// The home relays as full specs (`dial[#relay-url]`) — the round-trip
     /// form: what an edge shows in a profile form and feeds back into
-    /// `set_profile`. Using `home_relays` there instead would silently drop
-    /// the relay URL on a re-save.
+    /// `set_profile`.
     pub async fn home_relay_specs(&self) -> Vec<String> {
         self.state
             .home_relay_entries()
@@ -156,23 +155,23 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         // one deadline for n relays instead of n, and every reachable relay
         // gets its mailbox even when a sibling is down (serially, a dead
         // *first* relay meant the later ones were never even tried).
-        let registrations = self
-            .state
-            .home_relays()
-            .await
-            .into_iter()
-            .map(|relay| async move {
-                let connection = net::connect(
-                    &self.transport,
-                    &relay,
-                    zink_protocol::MAILBOX_ALPN,
-                    self.config.connect_timeout,
-                    &self.clock,
-                )
-                .await?;
-                net::register(&connection, &relay).await?;
-                Ok(())
-            });
+        let registrations =
+            self.state
+                .home_relay_entries()
+                .await
+                .into_iter()
+                .map(|relay| async move {
+                    let connection = net::connect(
+                        &self.transport,
+                        &relay,
+                        zink_protocol::MAILBOX_ALPN,
+                        self.config.connect_timeout,
+                        &self.clock,
+                    )
+                    .await?;
+                    net::register(&connection, &relay).await?;
+                    Ok(())
+                });
         n0_future::join_all(registrations)
             .await
             .into_iter()
@@ -249,7 +248,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             return 0;
         }
         let mut pushed = 0;
-        for relay in self.state.home_relays().await {
+        for relay in self.state.home_relay_entries().await {
             match blobs::push_blobs(
                 &self.transport,
                 &relay,
@@ -260,7 +259,9 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             .await
             {
                 Ok(()) => pushed += 1,
-                Err(error) => tracing::warn!(relay, %error, "avatar push failed"),
+                Err(error) => {
+                    tracing::warn!(relay = relay.mailbox, %error, "avatar push failed")
+                }
             }
         }
         pushed
@@ -391,7 +392,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         for relay in relays {
             match blobs::fetch_encrypted(
                 &self.transport,
-                &relay.mailbox,
+                &relay,
                 &hash,
                 self.config.connect_timeout,
                 &self.clock,
@@ -470,7 +471,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         for relay in relays {
             match blobs::fetch_encrypted(
                 &self.transport,
-                &relay.mailbox,
+                &relay,
                 &hash,
                 self.config.connect_timeout,
                 &self.clock,

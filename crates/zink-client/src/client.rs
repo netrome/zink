@@ -418,8 +418,8 @@ mod tests {
     use std::time::Duration;
 
     use super::test_kit::{
-        befriend, deposited_envelopes, deposited_frame, loop_client, mailbox_spec, message,
-        open_homed, spawn_test_relay, temp_key, temp_root,
+        befriend, deposited_envelopes, deposited_frame, loop_client, mailbox_spec, mailboxes,
+        message, open_homed, spawn_test_relay, temp_key, temp_root,
     };
     use super::*;
     use crate::hex;
@@ -509,7 +509,7 @@ mod tests {
         // followed her to the NEW relay, the marker converged — and bob's
         // stored record was never touched by any of it
         assert_eq!(
-            b.resolve_contact("Anna").await.expect("resolve").relays,
+            mailboxes(&b.resolve_contact("Anna").await.expect("resolve").relays),
             vec![mailbox_spec(&relay_new)]
         );
         assert!(matches!(

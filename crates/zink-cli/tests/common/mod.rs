@@ -220,3 +220,32 @@ pub async fn spawn_iroh_relay() -> (iroh_relay::server::Server, String) {
     }
     panic!("no free port pair for a test iroh relay in 3 attempts");
 }
+
+/// A whole relay *service* the way the `zink-relay` binary runs it: an iroh
+/// relay server with the mailbox endpoint homed on it. The returned spec
+/// names a **dead** mailbox socket (TEST-NET-3), so a client that reaches
+/// this mailbox got there by key through the relay URL — the only route a
+/// client with no UDP (a browser) has.
+pub async fn spawn_relay_reachable_only_by_key()
+-> (iroh_relay::server::Server, iroh::protocol::Router, String) {
+    let (server, url) = spawn_iroh_relay().await;
+    let port = server.http_addr().expect("http addr").port();
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(zink_relay::net::home_on_embedded_relay(port))
+        .bind()
+        .await
+        .expect("bind relay endpoint");
+    tokio::time::timeout(std::time::Duration::from_secs(10), endpoint.online())
+        .await
+        .expect("relay endpoint homes on its own relay server");
+    let spec = format!("{}@203.0.113.9:1#{url}", endpoint.id());
+    let blob_store = iroh_blobs::store::mem::MemStore::new();
+    let router = spawn_relay_router(
+        endpoint,
+        MailboxService::new(InMemoryStore::new()),
+        &blob_store,
+        zink_relay::clock::SystemClock,
+        zink_relay::clock::SystemClock,
+    );
+    (server, router, spec)
+}

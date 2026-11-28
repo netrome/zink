@@ -109,7 +109,7 @@ async fn spawn_subscriptions(
 ) {
     for relay in client.home_relays().await {
         let mut subscribed = managed.subscribed.lock().expect("subscribed lock");
-        if !subscribed.insert(relay.clone()) {
+        if !subscribed.insert(relay.mailbox.clone()) {
             continue;
         }
         drop(subscribed);

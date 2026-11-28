@@ -427,7 +427,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             .outbox()
             .await
             .into_iter()
-            .map(|entry| entry.relay)
+            .map(|entry| entry.relay.mailbox)
             .collect();
         for subject in senders {
             // Contacts only: a dial costs; strangers resolve via the D2b
@@ -465,7 +465,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             .outbox()
             .await
             .into_iter()
-            .map(|entry| entry.relay)
+            .map(|entry| entry.relay.mailbox)
             .collect();
         self.refresh_subject(subject, record, &owed).await
     }
@@ -591,8 +591,8 @@ mod tests {
     use crate::adapters::system_clock::SystemClock;
     use crate::client::test_kit::{
         befriend, deposited_envelopes, deposited_frame, loop_client, loop_peer, mailbox_only,
-        mailbox_spec, message, routed_record, script_drain, signed_record, stored_under, temp_root,
-        test_device,
+        mailbox_spec, mailboxes, message, routed_record, script_drain, signed_record, stored_under,
+        temp_root, test_device,
     };
     use crate::client::{ClientConfig, RelaySource, ResolvedName};
 
@@ -665,7 +665,10 @@ mod tests {
         // merely receiving from her, no rescan anywhere; her stored record
         // is untouched (the learned store took the answer)
         let contact = b.resolve_contact("anna").await.expect("resolve");
-        assert_eq!(contact.relays, vec!["fresh@203.0.113.9:9".to_string()]);
+        assert_eq!(
+            mailboxes(&contact.relays),
+            vec!["fresh@203.0.113.9:9".to_string()]
+        );
         assert!(matches!(
             b.relay_status("anna").await.expect("status").source,
             RelaySource::SubjectServed { .. }
@@ -970,7 +973,10 @@ mod tests {
         let mut mail = deposited_envelopes(&ra_hi);
         mail.extend(deposited_envelopes(&ra_welcome));
         script_drain(&a_net.dial.connect(&relay_a), mail);
-        let report = a.recv(&[mailbox_spec(&relay_a)]).await.expect("alice recv");
+        let report = a
+            .recv(&mailbox_only(&mailbox_spec(&relay_a)))
+            .await
+            .expect("alice recv");
         assert!(
             report
                 .received
@@ -999,7 +1005,10 @@ mod tests {
             &c_net.dial.connect(&relay_c),
             deposited_envelopes(&rc_reply),
         );
-        let carol_got = c.recv(&[mailbox_spec(&relay_c)]).await.expect("carol recv");
+        let carol_got = c
+            .recv(&mailbox_only(&mailbox_spec(&relay_c)))
+            .await
+            .expect("carol recv");
         assert!(
             carol_got
                 .received
@@ -1074,7 +1083,10 @@ mod tests {
         assert_eq!(petname, "Carol");
         let contact = a.resolve_contact("Carol").await.expect("resolve contact");
         assert_eq!(contact.keys, vec![carol.public()]);
-        assert_eq!(contact.relays, vec!["cc@203.0.113.9:9".to_string()]);
+        assert_eq!(
+            mailboxes(&contact.relays),
+            vec!["cc@203.0.113.9:9".to_string()]
+        );
     }
 
     #[tokio::test]
@@ -1119,7 +1131,7 @@ mod tests {
         assert_eq!(answers[0].responder, c.public_key());
         let contact = a.resolve_contact("carol").await.expect("resolve");
         assert_eq!(
-            contact.relays,
+            mailboxes(&contact.relays),
             vec!["unused@203.0.113.1:1".to_string()],
             "fresh mailbox from the subject-served answer"
         );

@@ -44,6 +44,13 @@ bookkeeping about *our* debt, reshaped from local knowledge only. On-disk
 entries kept their `(message, relay)` shape, so pre-R2 ledgers migrate by
 simply being flushed once.
 
+**A relay is its mailbox dial string.** That string keys the entry and is
+what "the same relay" means in every step above. The entry also stores the
+relay's URL (the route a client with no UDP dials the mailbox through —
+transport.md §5), but as a hint only: a record that gains or changes a URL
+for the same mailbox is the same relay and the same debt, and step 1's
+resolution replaces the staged URL at every flush.
+
 ## 3. Settlement by proof of possession
 
 A durable `Stored` ack from a recipient's device (D5, persisted per De7)

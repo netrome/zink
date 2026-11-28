@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rand_core::OsRng;
 use zink_protocol::{
-    BlobDraft, EncryptedBlob, MessageDraft, MessageEnvelope, MessageId, PublicKey, SYNC_ALPN,
-    SyncOp, SyncResult, distinct_relays,
+    BlobDraft, EncryptedBlob, MessageDraft, MessageEnvelope, MessageId, PublicKey, RelayEntry,
+    SYNC_ALPN, SyncOp, SyncResult,
 };
 
 use crate::error::Error;
@@ -36,11 +36,28 @@ pub struct StagedSend {
     pub seq: u64,
     envelope: MessageEnvelope,
     blobs: Vec<EncryptedBlob>,
-    /// Recipient key → the relays hosting its mailbox: what the
-    /// deposit-skip rule needs (see `deliver`).
+    /// Recipient key → the relays hosting its mailbox, by mailbox dial
+    /// string: what the deposit-skip rule needs (see `deliver`).
     hosted: Vec<(PublicKey, Vec<String>)>,
-    /// Distinct relay dial strings this message is owed to.
-    relays: Vec<String>,
+    /// The distinct relays this message is owed to.
+    relays: Vec<RelayEntry>,
+}
+
+/// The distinct relays across all recipients' relay lists, in deterministic
+/// (mailbox-sorted) order. A relay is its mailbox dial string; of two
+/// entries naming the same one, a relay URL beats none.
+fn distinct_by_mailbox(relays: impl IntoIterator<Item = RelayEntry>) -> Vec<RelayEntry> {
+    let mut distinct: BTreeMap<String, RelayEntry> = BTreeMap::new();
+    for relay in relays {
+        match distinct.get_mut(&relay.mailbox) {
+            Some(known) if known.relay_url.is_none() => known.relay_url = relay.relay_url,
+            Some(_) => {}
+            None => {
+                distinct.insert(relay.mailbox.clone(), relay);
+            }
+        }
+    }
+    distinct.into_values().collect()
 }
 
 pub struct SendReceipt {
@@ -249,12 +266,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             // Contact record, or a recognized own device's (D3c): a
             // sibling in the membership routes through the devices store.
             let stored = self.trusted_record_for(&key).await;
-            let relays: Vec<String> = self
-                .effective_relays(key, stored.as_ref())
-                .await
-                .into_iter()
-                .map(|entry| entry.mailbox)
-                .collect();
+            let relays = self.effective_relays(key, stored.as_ref()).await;
             if relays.is_empty() {
                 unknown.push(key);
             }
@@ -318,12 +330,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             draft.recipients.push(key);
             device_contacts.push(Contact {
                 keys: vec![key],
-                relays: self
-                    .effective_relays(key, Some(&record))
-                    .await
-                    .into_iter()
-                    .map(|entry| entry.mailbox)
-                    .collect(),
+                relays: self.effective_relays(key, Some(&record)).await,
             });
         }
         let seq = draft.seq;
@@ -349,11 +356,11 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         // Ledger before network (live-delivery.md §2): a crash or failure
         // from here on leaves entries a later flush retries idempotently.
         // This is also what makes handing delivery off safe (`stage_send`).
-        let relays = distinct_relays(
+        let relays = distinct_by_mailbox(
             contacts
                 .iter()
                 .chain(device_contacts.iter())
-                .map(|c| c.relays.clone()),
+                .flat_map(|c| c.relays.iter().cloned()),
         );
         let now = self.wall_clock.now_ms();
         for relay in &relays {
@@ -391,7 +398,11 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                         (
                             key,
                             if i == 0 {
-                                contact.relays.clone()
+                                contact
+                                    .relays
+                                    .iter()
+                                    .map(|relay| relay.mailbox.clone())
+                                    .collect()
                             } else {
                                 vec![]
                             },
@@ -443,10 +454,10 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             .push_blobs_direct(&envelope.core.recipients, blobs)
             .await;
         let took_blobs = &took_blobs;
-        let hosted_by = |relay: &String| -> Vec<&PublicKey> {
+        let hosted_by = |relay: &RelayEntry| -> Vec<&PublicKey> {
             hosted
                 .iter()
-                .filter(|(_, relays)| relays.contains(relay))
+                .filter(|(_, mailboxes)| mailboxes.contains(&relay.mailbox))
                 .map(|(key, _)| key)
                 .collect()
         };
@@ -456,20 +467,23 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         // fetches blob bytes from its relay's cache (C3a) whichever path the
         // envelope came by. An instant envelope with a blank image is not a
         // win. Concurrent per relay, like the deposits.
-        let needs_relay_blobs = |relay: &String| {
+        let needs_relay_blobs = |relay: &RelayEntry| {
             let here = hosted_by(relay);
             !blobs.is_empty()
                 && (here.is_empty() || here.iter().any(|key| !took_blobs.contains(*key)))
         };
-        let pushed: BTreeMap<&String, Result<(), Error>> = n0_future::join_all(
-            relays
-                .iter()
-                .filter(|relay| needs_relay_blobs(relay))
-                .map(|relay| async move { (relay, self.push_blobs_to(relay, blobs).await) }),
-        )
-        .await
-        .into_iter()
-        .collect();
+        let pushed: BTreeMap<&str, Result<(), Error>> =
+            n0_future::join_all(relays.iter().filter(|relay| needs_relay_blobs(relay)).map(
+                |relay| async move {
+                    (
+                        relay.mailbox.as_str(),
+                        self.push_blobs_to(relay, blobs).await,
+                    )
+                },
+            ))
+            .await
+            .into_iter()
+            .collect();
         let pushed = &pushed;
 
         // Direct delivery (D5): hand the envelope to the recipients
@@ -495,7 +509,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         // relay), and one relay can host several recipients — a deposit
         // fans out to all of them — so this must be *all*, not *any*, or a
         // group send silently loses the un-acked members.
-        let discharged = |relay: &String| {
+        let discharged = |relay: &RelayEntry| {
             let here = hosted_by(relay);
             // A relay hosting no recipient at all is never "discharged" —
             // `all` over nothing is vacuously true, which would be wrong.
@@ -513,26 +527,29 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         // Sorted out before the concurrent pass: `discharged` borrows
         // `direct`, and the skip's side effects (logging, outbox clearing)
         // belong to this sequential pass, not to the concurrent one.
-        let mut deliveries: Vec<&String> = Vec::new();
+        let mut deliveries: Vec<&RelayEntry> = Vec::new();
         for relay in relays.iter() {
             if discharged(relay) {
                 // The philosophy win (§1): for this message the relay learns
                 // nothing at all — not that it exists, not who it was for.
-                tracing::info!(relay, "delivered directly; skipping the deposit");
-                self.state.clear_outbox(id, relay).await;
+                tracing::info!(
+                    relay = relay.mailbox,
+                    "delivered directly; skipping the deposit"
+                );
+                self.state.clear_outbox(id, &relay.mailbox).await;
                 skipped_relays += 1;
             } else {
                 deliveries.push(relay);
             }
         }
         let outcomes = n0_future::join_all(deliveries.into_iter().map(|relay| async move {
-            match pushed.get(relay) {
+            match pushed.get(relay.mailbox.as_str()) {
                 // A relay that did not take the blobs gets no deposit: the
                 // envelope would be deliverable there before its blobs are
                 // fetchable — the race again. The entry stays owed; the
                 // flush retries push-then-deposit.
                 Some(Err(error)) => {
-                    tracing::warn!(relay, %error, "blob push failed; deposit withheld, queued for retry");
+                    tracing::warn!(relay = relay.mailbox, %error, "blob push failed; deposit withheld, queued for retry");
                     return Some(error.to_string());
                 }
                 Some(Ok(())) => {}
@@ -541,18 +558,18 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                 // cache after all — push, then deposit.
                 None => {
                     if let Err(error) = self.push_blobs_to(relay, blobs).await {
-                        tracing::warn!(relay, %error, "blob push failed; deposit withheld, queued for retry");
+                        tracing::warn!(relay = relay.mailbox, %error, "blob push failed; deposit withheld, queued for retry");
                         return Some(error.to_string());
                     }
                 }
             }
             match self.deposit_to(relay, envelope).await {
                 Ok(()) => {
-                    self.state.clear_outbox(id, relay).await;
+                    self.state.clear_outbox(id, &relay.mailbox).await;
                     None
                 }
                 Err(error) => {
-                    tracing::warn!(relay, %error, "delivery failed; queued for retry");
+                    tracing::warn!(relay = relay.mailbox, %error, "delivery failed; queued for retry");
                     Some(error.to_string())
                 }
             }
@@ -798,7 +815,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// flush retries through here, so it inherits the order.
     pub(super) async fn deliver_to_relay(
         &self,
-        relay: &str,
+        relay: &RelayEntry,
         envelope: &MessageEnvelope,
         encrypted_blobs: &[zink_protocol::EncryptedBlob],
     ) -> Result<(), Error> {
@@ -810,7 +827,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// a text message.
     async fn push_blobs_to(
         &self,
-        relay: &str,
+        relay: &RelayEntry,
         encrypted_blobs: &[zink_protocol::EncryptedBlob],
     ) -> Result<(), Error> {
         if encrypted_blobs.is_empty() {
@@ -827,7 +844,11 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     }
 
     /// The envelope into one relay's mailboxes (idempotent retry inside).
-    async fn deposit_to(&self, relay: &str, envelope: &MessageEnvelope) -> Result<(), Error> {
+    async fn deposit_to(
+        &self,
+        relay: &RelayEntry,
+        envelope: &MessageEnvelope,
+    ) -> Result<(), Error> {
         net::deposit_with_retry(
             &self.transport,
             relay,
@@ -893,7 +914,7 @@ mod tests {
             .expect("map");
         let contact = |key: PublicKey| Contact {
             keys: vec![key],
-            relays: vec![format!("{}@203.0.113.7:1", hex::encode(&key.0))],
+            relays: mailbox_only(&format!("{}@203.0.113.7:1", hex::encode(&key.0))),
         };
 
         // When: replying with C added — the relay is unreachable, so the
@@ -1467,7 +1488,7 @@ mod tests {
         let absent = DeviceKey::from_seed([61; 32]).public();
         let contact = Contact {
             keys: vec![absent],
-            relays: vec![format!("{}@203.0.113.9:1", hex::encode(&absent.0))],
+            relays: mailbox_only(&format!("{}@203.0.113.9:1", hex::encode(&absent.0))),
         };
 
         // When: only the local half runs
@@ -1848,7 +1869,10 @@ mod tests {
         // …alice drains: the signed recipients announce the laptop key; her
         // client auto-learns its record from the phone (the D3b mirror rule)
         script_drain(&a_net.dial.connect(&relay_a), deposited_envelopes(&ra_hi));
-        let alice_got = alice.recv(&[mailbox_spec(&relay_a)]).await.expect("recv");
+        let alice_got = alice
+            .recv(&mailbox_only(&mailbox_spec(&relay_a)))
+            .await
+            .expect("recv");
         assert!(
             alice_got.received[0].body.as_deref() == Ok(b"hi alice".as_slice()),
             "alice's copy came through her mailbox"
@@ -1888,7 +1912,10 @@ mod tests {
 
         // Then: BOTH of the person's devices receive the contact's reply
         script_drain(&l_net.dial.connect(&relay_l), deposited_envelopes(&a_rl));
-        let laptop_got = laptop.recv(&[mailbox_spec(&relay_l)]).await.expect("recv");
+        let laptop_got = laptop
+            .recv(&mailbox_only(&mailbox_spec(&relay_l)))
+            .await
+            .expect("recv");
         assert!(
             laptop_got
                 .received
@@ -1937,7 +1964,10 @@ mod tests {
         let mut phone_mail = deposited_envelopes(&a_rp);
         phone_mail.extend(deposited_envelopes(&l_rp));
         script_drain(&p_net.dial.connect(&relay_p), phone_mail);
-        let phone_got = phone.recv(&[mailbox_spec(&relay_p)]).await.expect("recv");
+        let phone_got = phone
+            .recv(&mailbox_only(&mailbox_spec(&relay_p)))
+            .await
+            .expect("recv");
         let phone_bodies: Vec<_> = phone_got
             .received
             .iter()
@@ -2103,7 +2133,7 @@ mod tests {
         let to_alice = || {
             vec![Contact {
                 keys: vec![alice],
-                relays: vec!["aa@203.0.113.1:1".to_string()],
+                relays: mailbox_only("aa@203.0.113.1:1"),
             }]
         };
 
@@ -2137,7 +2167,7 @@ mod tests {
                 .outbox()
                 .await
                 .iter()
-                .any(|entry| entry.relay == "ll@203.0.113.5:5"),
+                .any(|entry| entry.relay.mailbox == "ll@203.0.113.5:5"),
             "no outbox entry for the device's relay"
         );
 
@@ -2151,7 +2181,7 @@ mod tests {
         let absent = DeviceKey::from_seed([62; 32]).public();
         let contact = Contact {
             keys: vec![absent],
-            relays: vec![format!("{}@203.0.113.9:1", hex::encode(&absent.0))],
+            relays: mailbox_only(&format!("{}@203.0.113.9:1", hex::encode(&absent.0))),
         };
         let since = a.state.store().writes();
 

@@ -321,22 +321,30 @@ impl<S: Store> ClientState<S> {
     /// Record that `message` still owes `relay` a deposit (and blob pushes).
     /// Written *before* any network work, so a crash mid-send leaves the
     /// ledger honest. Idempotent (same key, same content).
+    ///
+    /// The entry is keyed by the relay's **mailbox dial string** — that is
+    /// the relay's identity here; the relay URL rides along as a route
+    /// hint, so the same relay gaining or changing one is still one entry.
     pub async fn add_outbox(
         &self,
         message: MessageId,
-        relay: &str,
+        relay: &RelayEntry,
         conversation: MessageId,
         created_ms: u64,
     ) -> Result<(), Error> {
-        let content = format!("{relay}\n{}\n{created_ms}\n", hex(&conversation.0));
-        self.write(&outbox_path(message, relay), content.as_bytes())
+        let content = format!(
+            "{}\n{}\n{created_ms}\n",
+            relay.to_spec(),
+            hex(&conversation.0)
+        );
+        self.write(&outbox_path(message, &relay.mailbox), content.as_bytes())
             .await
     }
 
-    /// Delivery to `relay` succeeded — drop the entry. Missing is fine
-    /// (already cleared).
-    pub async fn clear_outbox(&self, message: MessageId, relay: &str) {
-        self.remove(&outbox_path(message, relay)).await;
+    /// Delivery to the relay at `mailbox` succeeded — drop the entry.
+    /// Missing is fine (already cleared).
+    pub async fn clear_outbox(&self, message: MessageId, mailbox: &str) {
+        self.remove(&outbox_path(message, mailbox)).await;
     }
 
     /// Every outstanding delivery, oldest first. Damaged entries are
@@ -441,16 +449,6 @@ impl<S: Store> ClientState<S> {
     /// The home relay services, one spec line per entry (`dial[#relay-url]`).
     pub async fn home_relay_entries(&self) -> Vec<RelayEntry> {
         parse_relay_specs(&self.read_text("profile.relays").await.unwrap_or_default())
-    }
-
-    /// The home relays' mailbox dial strings — what every mailbox path
-    /// (deposit fan-out, recv, subscribe, outbox keys) runs on.
-    pub async fn home_relays(&self) -> Vec<String> {
-        self.home_relay_entries()
-            .await
-            .into_iter()
-            .map(|entry| entry.mailbox)
-            .collect()
     }
 
     /// The profile name-attestation's supersession counter (SPEC §3.2):
@@ -1247,11 +1245,12 @@ pub fn dag_of(
 }
 
 /// One outstanding delivery: `message` (of `conversation`) still owes
-/// `relay` a deposit and any blob pushes.
+/// `relay` a deposit and any blob pushes. `relay.mailbox` identifies the
+/// relay; `relay.relay_url` is the route hint staged with it.
 #[derive(Debug, Clone)]
 pub struct OutboxEntry {
     pub message: MessageId,
-    pub relay: String,
+    pub relay: RelayEntry,
     pub conversation: MessageId,
     pub created_ms: u64,
 }
@@ -1324,10 +1323,10 @@ fn blob_path(hash: &BlobHash) -> String {
 }
 
 /// One entry per (message, relay): the relay part of the name is a
-/// fingerprint (dial strings hold `@`/`:`), the full string lives in
-/// the entry.
-fn outbox_path(message: MessageId, relay: &str) -> String {
-    let fingerprint = blake3::hash(relay.as_bytes()).to_hex();
+/// fingerprint of its mailbox dial string (dial strings hold `@`/`:`),
+/// the full spec lives in the entry.
+fn outbox_path(message: MessageId, mailbox: &str) -> String {
+    let fingerprint = blake3::hash(mailbox.as_bytes()).to_hex();
     format!("outbox/{}.{}", hex(&message.0), &fingerprint.as_str()[..16])
 }
 
@@ -1366,11 +1365,11 @@ fn conflict_stem(person: u128) -> String {
 // ===== encoding =====
 
 /// The entry name carries the message id; the body is three lines:
-/// relay dial string, conversation hex, created-ms.
+/// relay spec (`dial[#relay-url]`), conversation hex, created-ms.
 fn parse_outbox_entry(name: &str, content: &str) -> Option<OutboxEntry> {
     let message = MessageId(crate::hex::parse32(name.split('.').next()?).ok()?);
     let mut lines = content.lines();
-    let relay = lines.next()?.to_string();
+    let relay = RelayEntry::from_spec(lines.next()?);
     let conversation = MessageId(crate::hex::parse32(lines.next()?).ok()?);
     let created_ms = lines.next()?.parse().ok()?;
     Some(OutboxEntry {
@@ -1706,7 +1705,12 @@ mod tests {
             .await
             .unwrap();
         state
-            .add_outbox(conversation, "aa@203.0.113.1:1", conversation, 42)
+            .add_outbox(
+                conversation,
+                &RelayEntry::from_spec("aa@203.0.113.1:1"),
+                conversation,
+                42,
+            )
             .await
             .unwrap();
         state.save_profile("me", &relays).await.unwrap();

@@ -78,7 +78,7 @@ The work is mostly plumbing:
 | Decision | Proposed resolution |
 |---|---|
 | `Send` bounds on ports | **Resolved 2026-11-28: keep them.** The ports and the native runtime stay exactly as shipped. Measured on wasm32 (iroh 1.0.2, iroh-blobs 0.103): iroh's bind, connect, stream, and router futures and `n0_future`'s sleep are already `Send`; only iroh-blobs' fetch/push/observe futures and JS promise futures (IndexedDB) are not. The browser adapters bridge those by running them on a local task and awaiting its handle (`n0_future::task::spawn(fut).await`, whose handle is `Send`): no `unsafe` in zink, no new dependency, no `cfg`-split port signatures. The bounds are nominal in a browser (there is one thread); the cost is one task hop per store or blob operation. Rejected: dropping `Send` everywhere, which would move the shipped native app onto a single-threaded runtime (blocking `FsStore` and image crypto stalling iroh, a Tauri client thread, a `LocalSet` around every client test) to solve a problem two adapters can absorb. |
-| Mailbox reachability | A mailbox is dialed **by key with the relay's URL as a hint**, the same way a peer is. The relay homes its mailbox endpoint on its own embedded relay server (loopback URL); the client passes the full relay spec (`mailbox#relay_url`) wherever it passes a mailbox dial string today, and `parse_dial` keeps the URL as a relay hint instead of discarding it. The outbox ledger stores the spec. Native keeps dialing the socket directly and gains the relay path as a fallback. No wire change: `RelayEntry` already carries both. |
+| Mailbox reachability | A mailbox is dialed **by key with the relay's URL as a hint**, the same way a peer is. The relay homes its mailbox endpoint on its own embedded relay server (loopback URL). In the client, every mailbox dial path takes a typed `RelayEntry` and the adapter builds the peer from both fields: the socket from `mailbox`, the relay hint from `relay_url`. **A relay's identity stays its mailbox dial string**: the outbox ledger key, relay health, drain failures and the app's subscription set all compare on it, so a record gaining or changing a URL is still the same relay. (Passing the `mailbox#relay_url` spec string around instead was rejected for that reason: outbox reconciliation would have released a pending delivery as owed to a stranger.) The ledger stores the spec and reconciliation refreshes the URL from the current record. Native keeps dialing the socket directly and gains the relay path as a fallback. No wire change: `RelayEntry` already carries both. |
 | Who serves the app | The **app host is a trusted role**, separate from the relay role, and trusted **more than an APK builder**: an APK is trusted once at install, the host on every page load, and it can serve one user different code at any time. Tenet 5 constrains *relays*; the app host is a different party, even when one person happens to run both, and the docs must say plainly what it trusts. One more reason native is the client to graduate to. Recorded in the new ADR. |
 | App hosting | **Resolved 2026-11-28: the app is detached from relays.** It is a plain static bundle (HTML, WASM, JS, manifest, service worker) that any HTTPS static host can serve. The relay neither serves nor knows about it, and the app has no privileged relay: it dials whatever relays the user's profile and contacts name. Hosting it next to a relay behind the same reverse proxy is a deployment choice, not a feature. |
 | TLS for relays | **Terminated by the operator's reverse proxy**, as on the home relay today. ADR 0003's `tls: None` stays true of the binary; the ADR gains a note that a browser-reachable relay needs a proxied `https://` `relay_url`. Trust still rests on iroh keys, never on the webPKI cert. |
@@ -99,7 +99,8 @@ The work is mostly plumbing:
 - No protocol change is expected. `RelayEntry.relay_url` already carries
   the URL a browser needs. If scoping finds otherwise, it becomes a SPEC
   §11 proposal first. The relay *binary* does change (S1), so operators
-  redeploy; the outbox ledger format changes with no migration.
+  redeploy. An outbox entry's first line grows from the mailbox dial
+  string to the relay spec; older entries still parse (no URL).
 - No Web Push, gossip, or new wake-up path. "Usable while open" is the
   whole bar.
 
@@ -123,11 +124,18 @@ The work is mostly plumbing:
     the mailbox with no socket address, naming the relay server by a
     different URL than the endpoint homed on: the server routes by key,
     so the operator's public URL and the loopback one are interchangeable.
-  - [ ] mailbox dials (deposit, drain, subscribe, register, blob push/fetch)
-    carry the relay URL as a hint, and the outbox ledger stores the full
-    spec;
-  - [ ] a client test dials a mailbox with the socket hint withheld, relay
-    URL only.
+  - [x] mailbox dials (deposit, drain, subscribe, register, blob push/fetch)
+    carry the relay URL as a hint: the dial paths take a `RelayEntry`
+    (`Contact.relays`, `home_relays()`, `recv`, `subscribe` and
+    `Received.relay` moved from strings), and the outbox ledger stores
+    the spec, keyed by mailbox. Pinned by
+    `flush__should_keep_the_debt_when_the_same_relay_gains_a_relay_url`.
+  - [x] a real-network smoke
+    (`walking_skeleton__should_deliver_through_a_mailbox_reachable_only_by_relay_url`)
+    registers, deposits and drains through a mailbox whose socket is dead,
+    relay URL only.
+  - [ ] the A6 spike page against the real binary behind an HTTPS proxy
+    (the done-criterion below).
 
   Done when the A6 spike page registers and drains against the real
   `zink-relay` binary behind an HTTPS reverse proxy.
@@ -213,7 +221,8 @@ The work is mostly plumbing:
   "a browser client needs a domain + cert, post-MVP" sentence.
 - **`docs/design/client-core.md`:** add the PWA edge to the shape diagram;
   update DEV-SETUP §2.
-- **`docs/design/transport.md`:** mailbox dials carry the relay URL; the
+- **`docs/design/transport.md`:** mailbox dials carry the relay URL (done
+  with S1, with the identity rule in `relay-lifecycle.md` §2); the
   `Send` bounds hold on wasm via the adapter bridge. ADR 0004's "settled
   with the PWA client" sentence points here.
 - **SPEC, shipped-relay paragraph:** the relay homes its own mailbox

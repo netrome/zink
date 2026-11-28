@@ -5,6 +5,10 @@
 //! window stay surfaced as pending, no longer retried — deleting them is
 //! not our call.
 //!
+//! An entry's relay is identified by its **mailbox dial string**; the relay
+//! URL beside it is a route hint, refreshed from the current record at every
+//! flush.
+//!
 //! **The ledger owes recipients, not dial strings** (R2,
 //! relay-lifecycle.md): the relay set staged at send time is a snapshot,
 //! and records move. Every flush first *reconciles* each message's entries
@@ -15,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use zink_protocol::{MessageEnvelope, MessageId, PublicKey};
+use zink_protocol::{MessageEnvelope, MessageId, PublicKey, RelayEntry};
 
 use crate::error::Error;
 use crate::hex;
@@ -98,11 +102,13 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                         .await
                     {
                         Ok(()) => {
-                            self.state.clear_outbox(entry.message, &entry.relay).await;
+                            self.state
+                                .clear_outbox(entry.message, &entry.relay.mailbox)
+                                .await;
                             true
                         }
                         Err(error) => {
-                            tracing::warn!(relay = %entry.relay, %error, "outbox retry failed");
+                            tracing::warn!(relay = entry.relay.mailbox, %error, "outbox retry failed");
                             false
                         }
                     }
@@ -159,7 +165,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                     // (same stance as `reload_owed`).
                     tracing::warn!(%error, "dropping unfulfillable outbox entries");
                     for entry in &entries {
-                        self.state.clear_outbox(message, &entry.relay).await;
+                        self.state.clear_outbox(message, &entry.relay.mailbox).await;
                     }
                     continue;
                 }
@@ -173,7 +179,8 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                 .unwrap_or_default()
                 .into_iter()
                 .collect();
-            let mut current: BTreeSet<String> = BTreeSet::new();
+            // Mailbox dial string → the entry as currently recorded.
+            let mut current: BTreeMap<String, RelayEntry> = BTreeMap::new();
             let mut keep_staged = false;
             for key in &envelope.core.recipients {
                 if !has_blobs && acked.contains(key) {
@@ -184,22 +191,36 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                 if relays.is_empty() {
                     keep_staged = true;
                 } else {
-                    current.extend(relays.into_iter().map(|entry| entry.mailbox));
+                    current.extend(
+                        relays
+                            .into_iter()
+                            .map(|entry| (entry.mailbox.clone(), entry)),
+                    );
                 }
             }
-            let staged: BTreeSet<String> =
-                entries.iter().map(|entry| entry.relay.clone()).collect();
-            for entry in entries {
-                if keep_staged || current.contains(&entry.relay) {
+            let staged: BTreeSet<String> = entries
+                .iter()
+                .map(|entry| entry.relay.mailbox.clone())
+                .collect();
+            for mut entry in entries {
+                if let Some(recorded) = current.get(&entry.relay.mailbox) {
+                    // Same relay; dial it the way the record says to now —
+                    // the staged relay URL may be stale or missing.
+                    entry.relay = recorded.clone();
+                    owed.push(entry);
+                } else if keep_staged {
                     owed.push(entry);
                 } else {
-                    tracing::info!(relay = %entry.relay, "releasing an outbox entry no longer owed");
-                    self.state.clear_outbox(message, &entry.relay).await;
+                    tracing::info!(
+                        relay = entry.relay.mailbox,
+                        "releasing an outbox entry no longer owed"
+                    );
+                    self.state.clear_outbox(message, &entry.relay.mailbox).await;
                     report.released += 1;
                 }
             }
-            for relay in current {
-                if staged.contains(&relay) {
+            for (mailbox, relay) in current {
+                if staged.contains(&mailbox) {
                     continue;
                 }
                 self.state
@@ -233,7 +254,9 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             Ok(envelope) => envelope,
             Err(error) => {
                 tracing::warn!(%error, "dropping unfulfillable outbox entry");
-                self.state.clear_outbox(entry.message, &entry.relay).await;
+                self.state
+                    .clear_outbox(entry.message, &entry.relay.mailbox)
+                    .await;
                 return Ok(None);
             }
         };
@@ -400,6 +423,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn flush__should_keep_the_debt_when_the_same_relay_gains_a_relay_url() {
+        // Given: a send owed to ghost's silent relay, staged from a record
+        // that named the mailbox alone
+        const DEADLINE: Duration = Duration::from_secs(10);
+        const T0: u64 = 1_000_000;
+        let relay = DeviceKey::from_seed([94; 32]).public();
+        let clock = TestClock::new();
+        let net = TestTransport::new();
+        net.dial.hold(&relay);
+        let a = Client::with_transport(
+            test_device(),
+            TestStore::new(),
+            ClientConfig {
+                connect_timeout: DEADLINE,
+                ..Default::default()
+            },
+            clock.clone(),
+            TestWallClock::new(T0),
+            net.clone(),
+        )
+        .await;
+        let ghost = DeviceKey::from_seed([95; 32]);
+        a.add_contact(
+            &ContactRecord::new(
+                vec![ghost.public()],
+                vec![],
+                mailbox_only(&mailbox_spec(&relay)),
+            ),
+            Some("ghost".to_string()),
+        )
+        .await
+        .expect("add");
+        let recipients = [a.resolve_contact("ghost").await.expect("resolve")];
+        let (result, ()) = tokio::join!(
+            a.send(&recipients, b"same relay, new route".to_vec(), vec![]),
+            async {
+                clock.wait_for_sleepers(1).await;
+                clock.advance(DEADLINE);
+            },
+        );
+        assert!(matches!(result, Err(Error::AllRelaysPending(_))));
+
+        // When: ghost's record now names a relay URL for that same mailbox,
+        // and the outbox flushes
+        a.update_contact(&ContactRecord::new(
+            vec![ghost.public()],
+            vec![],
+            vec![RelayEntry {
+                mailbox: mailbox_spec(&relay),
+                relay_url: Some("http://203.0.113.1:2".to_string()),
+            }],
+        ))
+        .await
+        .expect("update");
+        net.dial.connect(&relay).reply(deposited_frame());
+        let report = a.flush_outbox().await.expect("flush");
+
+        // Then: one relay, one debt — delivered, not released as a stranger
+        assert_eq!(report.released, 0);
+        assert_eq!(report.delivered, 1);
+        assert!(a.state.outbox().await.is_empty(), "the debt is settled");
+    }
+
+    #[tokio::test]
     async fn flush__should_release_the_debt_once_every_recipient_acked() {
         // Given: a send owed to ghost's silent relay, then a durable ack
         // from ghost's device (a later direct delivery persisted it)
@@ -519,7 +606,7 @@ mod tests {
             .await
             .expect("store");
         a.state
-            .add_outbox(id, &mailbox_spec(&relay), id, T0)
+            .add_outbox(id, &mailbox_only(&mailbox_spec(&relay))[0], id, T0)
             .await
             .expect("owe");
         a.state
@@ -619,7 +706,7 @@ mod tests {
             .await
             .expect("store");
         a.state
-            .add_outbox(id, &mailbox_spec(&relay_a), id, T0)
+            .add_outbox(id, &mailbox_only(&mailbox_spec(&relay_a))[0], id, T0)
             .await
             .expect("owe");
         a.add_contact(
@@ -643,7 +730,7 @@ mod tests {
         assert_eq!(report.delivered + report.pending, 0);
         let outbox = a.state.outbox().await;
         assert_eq!(outbox.len(), 1);
-        assert_eq!(outbox[0].relay, mailbox_spec(&relay_b));
+        assert_eq!(outbox[0].relay.mailbox, mailbox_spec(&relay_b));
         assert_eq!(outbox[0].created_ms, T0, "age inherited, not reset");
         assert_eq!(net.dial.dialed(&relay_a), 0);
         assert_eq!(net.dial.dialed(&relay_b), 0);

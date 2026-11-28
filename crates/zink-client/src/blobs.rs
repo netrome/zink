@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use zink_protocol::{BlobHash, EncryptedBlob, PublicKey};
+use zink_protocol::{BlobHash, EncryptedBlob, PublicKey, RelayEntry};
 
 use crate::adapters::fs_store::FsStore;
 use crate::error::Error;
@@ -154,12 +154,13 @@ pub(crate) fn push_deadline(
 /// — each under its own `push_deadline`, raced on the caller's clock.
 pub(crate) async fn push_blobs<B: DialBlobs>(
     net: &B,
-    relay: &str,
+    to: &RelayEntry,
     blobs: &[EncryptedBlob],
     timeout: std::time::Duration,
     clock: &impl Clock,
 ) -> Result<(), Error> {
-    let connection = net::connect_blobs(net, relay, timeout, clock).await?;
+    let connection = net::connect_blobs(net, to, timeout, clock).await?;
+    let relay = to.mailbox.as_str();
     for blob in blobs {
         clock
             .timeout(
@@ -179,7 +180,7 @@ pub(crate) async fn push_blobs<B: DialBlobs>(
 /// relay it came from.
 pub(crate) async fn fetch_encrypted<B: DialBlobs>(
     net: &B,
-    relay: &str,
+    relay: &RelayEntry,
     hash: &BlobHash,
     timeout: std::time::Duration,
     clock: &impl Clock,
@@ -205,7 +206,8 @@ mod tests {
         // Given: a cache that admits the connection and then never
         // completes the transfer — the one wait no clock covered
         let relay = DeviceKey::from_seed([42; 32]).public();
-        let spec = format!("{}@203.0.113.1:1", crate::hex::encode(&relay.0));
+        let spec =
+            RelayEntry::from_spec(&format!("{}@203.0.113.1:1", crate::hex::encode(&relay.0)));
         let net = TestTransport::new();
         net.blobs.stall(&relay);
         let clock = TestClock::new();

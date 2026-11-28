@@ -5,7 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use zink_protocol::{BlobHash, BlobRef, MessageEnvelope, MessageId, OpenError, PublicKey};
+use zink_protocol::{
+    BlobHash, BlobRef, MessageEnvelope, MessageId, OpenError, PublicKey, RelayEntry,
+};
 
 use crate::error::Error;
 use crate::ports::clock::{Clock, WallClock};
@@ -198,7 +200,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     pub async fn fetch_blob(&self, received: &Received, hash: &BlobHash) -> Result<Vec<u8>, Error> {
         let relays = match &received.relay {
             Some(relay) => std::slice::from_ref(relay).to_vec(),
-            None => self.state.home_relays().await,
+            None => self.state.home_relay_entries().await,
         };
         self.open_cached_or_fetch(&received.envelope, hash, &relays)
             .await
@@ -214,7 +216,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         hash: &BlobHash,
     ) -> Result<Vec<u8>, Error> {
         let envelope = self.state.load_envelope(conversation, message).await?;
-        self.open_cached_or_fetch(&envelope, hash, &self.state.home_relays().await)
+        self.open_cached_or_fetch(&envelope, hash, &self.state.home_relay_entries().await)
             .await
     }
 
@@ -227,7 +229,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         &self,
         envelope: &MessageEnvelope,
         hash: &BlobHash,
-        relays: &[String],
+        relays: &[RelayEntry],
     ) -> Result<Vec<u8>, Error> {
         if let Some(bytes) = self.state.load_blob(hash).await
             && let Ok(plaintext) = envelope.open_blob(&self.device, hash, &bytes)
@@ -830,7 +832,7 @@ mod tests {
         let absent = DeviceKey::from_seed([62; 32]).public();
         let contact = Contact {
             keys: vec![absent],
-            relays: vec![format!("{}@203.0.113.9:1", hex::encode(&absent.0))],
+            relays: mailbox_only(&format!("{}@203.0.113.9:1", hex::encode(&absent.0))),
         };
 
         // When
@@ -974,7 +976,10 @@ mod tests {
             &c_net.dial.connect(&relay_c),
             deposited_envelopes(&rc_welcome),
         );
-        let carol_got = c.recv(&[mailbox_spec(&relay_c)]).await.expect("carol recv");
+        let carol_got = c
+            .recv(&mailbox_only(&mailbox_spec(&relay_c)))
+            .await
+            .expect("carol recv");
         assert_eq!(carol_got.received.len(), 1);
         assert!(carol_got.received[0].body.is_ok());
 
@@ -1035,7 +1040,10 @@ mod tests {
             &c_net.dial.connect(&relay_c),
             deposited_envelopes(&rc_learned),
         );
-        let carol_got = c.recv(&[mailbox_spec(&relay_c)]).await.expect("carol recv");
+        let carol_got = c
+            .recv(&mailbox_only(&mailbox_spec(&relay_c)))
+            .await
+            .expect("carol recv");
         let bodies: Vec<_> = carol_got
             .received
             .iter()
@@ -1208,7 +1216,7 @@ mod tests {
         let contact = |key: PublicKey| {
             vec![Contact {
                 keys: vec![key],
-                relays: vec![format!("{}@203.0.113.7:1", hex::encode(&key.0))],
+                relays: mailbox_only(&format!("{}@203.0.113.7:1", hex::encode(&key.0))),
             }]
         };
         for _ in 0..3 {
