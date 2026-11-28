@@ -21,6 +21,7 @@ Start a new effort as the next number: `docs/projects/N-name/`.
 | 8 | Shared conversation names — my lens travels, theirs renders | 💡 proposed (2026-08-20) | [8-shared-conversation-names/tracker.md](./8-shared-conversation-names/tracker.md) |
 | 9 | Storage port — state I/O joins time and transport | ✅ complete (2026-11-05) | [9-storage-port/tracker.md](./9-storage-port/tracker.md) |
 | 10 | Direct blob delivery — referent before reference, then blobs peer-to-peer | 🚧 in progress (scoped 2026-10-17) | [10-direct-blob-delivery/tracker.md](./10-direct-blob-delivery/tracker.md) |
+| 12 | Push notifications — a wake URL, a stateless gateway, FCM | 💡 proposed (2026-11-28) | [12-push-notifications/tracker.md](./12-push-notifications/tracker.md) |
 
 *Projects 1–2 closed the same day; project 2 ran parallel to the tail of
 project 1. Projects 3–4 are the post-MVP engineering-excellence iterations:
