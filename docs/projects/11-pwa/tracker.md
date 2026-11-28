@@ -249,10 +249,33 @@ The work is mostly plumbing:
 
 ### Phase B: the app runs in a browser
 
-- **S5 · Extract the command layer.** Move it from `src-tauri/src/lib.rs`
-  into a shared crate behind the edge port, as typed functions. Tauri's
-  commands become thin forwarders, with no behavior change. This is the
-  largest slice and may split by command group.
+- **S5 · Extract the command layer.** ✅ 2026-11-28.
+  - [x] `app/commands` (`zink-app-commands`): `Commands<E>` holds the one
+    client and the subscription/notification dedup state; all 44
+    commands are typed methods with the names, arguments and return
+    types they had. It builds for native and wasm32.
+  - [x] The edge is three one-capability traits: `Emit` (messages
+    changed), `Notify` (show a notification; is the user already
+    looking), `Locate` (where the device key lives). Spawning and wall
+    time come from `n0_future`, which exists on both targets.
+  - [x] `app/src-tauri` is the Tauri shell: `TauriEdge`, one forwarding
+    `#[tauri::command]` per command, diagnostics, startup. 2016 lines
+    became 495. Its direct dependencies on `zink-client`,
+    `zink-protocol`, `qrcode` and `data-encoding` moved with the code.
+  - [x] Moved by script, not by hand: a check comparing all 65 function
+    bodies against the previous commit found them identical apart from
+    the planned substitutions (the edge calls, the spawn, the clock) and
+    two `rustfmt` reflows. The client bootstrap, subscription loop and
+    notification policy were rewritten onto the edge traits by hand.
+  - One behavior difference: the diagnostic heartbeat uses native timers,
+    so it stays in the Tauri shell and now starts at process start rather
+    than on the first command.
+
+  Verified by compiling: the shared crate natively and for wasm32, and
+  the Tauri shell in the `.#desktop` dev shell. **Not run**: the app has
+  no tests of its own and this machine has no display, so the regression
+  net named in the constraints is a manual run of the desktop or Android
+  app.
 - **S6 · Web shell.** The UI's `invoke` maps command names onto the shared
   functions in-process, with subscriptions via `spawn_local`,
   notifications via the Notification API while the app is open, and the

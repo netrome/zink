@@ -14,11 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# base64 for image bytes over the JSON IPC; already in the tree (zink-protocol
-# uses it for QR base32) — no new dependency, just a direct edge.
-data-encoding = "2"
 iroh = "1.0.2"
-qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 # Process-default crypto provider for iroh's reqwest (see run()); already in
 # the tree via iroh — a direct edge, not a new dependency.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
@@ -29,9 +25,8 @@ tauri-plugin-notification = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+zink-app-commands = { path = "../commands" }
 zink-app-dto = { path = "../dto" }
-zink-client = { version = "0.1.0", path = "../../crates/zink-client" }
-zink-protocol = { path = "../../crates/zink-protocol" }
 
 # Debug APKs carry the native lib; without this it's ~350 MB of debuginfo.
 # Android debugging happens via logcat, not a native debugger.

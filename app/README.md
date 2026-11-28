@@ -7,12 +7,18 @@ toolchain setup in `docs/DEV-SETUP.md` §3.
 ## Layout & layering
 
 ```
-dto/        wire types of the Tauri commands — the ONE place both sides of the
-            IPC agree on shapes; src-tauri serializes, ui deserializes, drift
-            is a compile error. Plain serde structs, no other deps.
-src-tauri/  the command layer: one long-lived zink-client `Client` in managed
-            state; commands are thin — resolve petnames, hex-encode ids,
-            base64 blobs (JSON IPC), render DTOs from the *stored DAG*.
+dto/        wire types of the commands — the ONE place both sides of the
+            IPC agree on shapes; the command layer serializes, ui
+            deserializes, drift is a compile error. Plain serde structs, no
+            other deps.
+commands/   the command layer, shared by every shell: one long-lived
+            zink-client `Client`; commands are thin — resolve petnames,
+            hex-encode ids, base64 blobs (JSON IPC), render DTOs from the
+            *stored DAG*. Builds for native and wasm32, so it names no
+            runtime, window or filesystem: a shell supplies those through
+            three small traits (`Emit`, `Notify`, `Locate`).
+src-tauri/  the Tauri shell: the edge traits over Tauri, one forwarding
+            `#[tauri::command]` per command, diagnostics, startup.
             All Kotlin under gen/android is Tauri-generated except (from C4c
             on) the foreground-service shell.
 ui/         the webview UI: Leptos (CSR, wasm32-only). Presentation ONLY —

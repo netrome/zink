@@ -1,0 +1,24 @@
+[package]
+name = "zink-app-commands"
+version = "0.1.0"
+edition = "2024"
+
+# Standalone crate (outside the workspace, like the rest of app/): the
+# command layer every shell shares. Builds for native (the Tauri shell) and
+# for wasm32 (the web shell), so nothing here may name a runtime, a window
+# or a filesystem — a shell supplies those through the edge traits.
+
+[dependencies]
+# base64 for image bytes over the JSON IPC; already in the tree (zink-protocol
+# uses it for QR base32) — no new dependency, just a direct edge.
+data-encoding = "2"
+# Spawn and wall clock that exist on both targets (tokio's natively, the
+# browser's on wasm32); already in the tree via zink-client.
+n0-future = "0.3.2"
+qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
+# `sync` only (the once-cell holding the client); already in the tree.
+tokio = { version = "1", default-features = false, features = ["sync"] }
+tracing = "0.1"
+zink-app-dto = { path = "../dto" }
+zink-client = { version = "0.1.0", path = "../../crates/zink-client" }
+zink-protocol = { path = "../../crates/zink-protocol" }
