@@ -13,7 +13,9 @@
 //! zink relay sits on a publicly reachable address and clients dial it by
 //! its full `EndpointAddr` (id + socket addrs), which the ContactRecord's
 //! `relays` field carries (SPEC §3.6). Clients *home* to the iroh relay
-//! URL (`RelayMode::Custom`) to stay reachable by key across NATs.
+//! URL (`RelayMode::Custom`) to stay reachable by key across NATs — and so
+//! does the mailbox endpoint itself, on its own relay server, which lets a
+//! client with no UDP (a browser) reach the mailbox by key through that URL.
 //!
 //! ```text
 //! zink-relay [data-dir] [--port <udp-port>] [--relay-port <tcp-port>]
@@ -44,7 +46,7 @@ use zink_relay::blobs::{BlobCacheConfig, DEFAULT_BLOB_BUDGET_BYTES, fs_blob_cach
 use zink_relay::clock::SystemClock;
 use zink_relay::fs::FsMailboxStore;
 use zink_relay::mailbox::MailboxService;
-use zink_relay::net::spawn_relay_router;
+use zink_relay::net::{home_on_embedded_relay, spawn_relay_router};
 use zink_relay::store::{DEFAULT_MAILBOX_MAX_BYTES, DEFAULT_MAX_MAILBOXES};
 
 const USAGE: &str = "usage: zink-relay [data-dir] [--port <udp-port>] [--relay-port <tcp-port>]
@@ -102,16 +104,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     std::fs::create_dir_all(&data_dir)?;
 
     // The embedded iroh relay server (D0b): plain HTTP — `RelayConfig::new`
-    // is `tls: None`, so no domain/cert; native clients only for now (a
-    // browser client would need HTTPS, post-MVP). Untrusted like the
-    // mailbox: it coordinates holepunching and forwards *encrypted* QUIC.
-    // QAD rides on UDP at the same port number (De2, same-port convention).
+    // is `tls: None`, so no domain/cert in the binary; a browser client
+    // needs the operator's reverse proxy to put HTTPS in front of it.
+    // Untrusted like the mailbox: it coordinates holepunching and forwards
+    // *encrypted* QUIC. QAD rides on UDP at the same port number (De2,
+    // same-port convention).
     let (relay_server, relay_http_port) = spawn_relay_server(relay_port).await?;
 
     // The endpoint key must survive restarts: it IS the relay's identity —
-    // the dial strings in every ContactRecord point at it.
+    // the dial strings in every ContactRecord point at it. Homed on the
+    // relay server above, so the mailbox answers by key through the relay
+    // URL too, not only at its socket address.
     let mut builder = Endpoint::builder(presets::Minimal)
-        .secret_key(load_or_create_key(&data_dir.join("relay.key"))?);
+        .secret_key(load_or_create_key(&data_dir.join("relay.key"))?)
+        .relay_mode(home_on_embedded_relay(relay_http_port));
     if let Some(port) = port {
         builder = builder.bind_addr((Ipv4Addr::UNSPECIFIED, port))?;
     }

@@ -1,6 +1,6 @@
 # PWA: the browser client, as a second shell over the same core
 
-> **Status: 💡 proposed (2026-11-28), to scope.** Trigger: zink is fun
+> **Status: 🚧 active (started 2026-11-28).** Trigger: zink is fun
 > enough to share, and "open this link" is a far lower bar for friends
 > than sideloading an APK. ADR 0001 deferred the PWA to post-MVP as the
 > second implementation; projects 3 and 9 put transport, time, entropy,
@@ -118,11 +118,16 @@ The work is mostly plumbing:
   Output: the list, plus any corrections to this proposal.
 - **S1 · Mailboxes reachable by key.** Native only, so it is proven
   before the WASM work builds on it:
-  - `zink-relay` homes its mailbox endpoint on its embedded relay server;
-  - mailbox dials (deposit, drain, subscribe, register, blob push/fetch)
+  - [x] `zink-relay` homes its mailbox endpoint on its embedded relay
+    server (`net::home_on_embedded_relay`). Pinned by a test that reaches
+    the mailbox with no socket address, naming the relay server by a
+    different URL than the endpoint homed on: the server routes by key,
+    so the operator's public URL and the loopback one are interchangeable.
+  - [ ] mailbox dials (deposit, drain, subscribe, register, blob push/fetch)
     carry the relay URL as a hint, and the outbox ledger stores the full
     spec;
-  - a test dials a mailbox with the socket hint withheld, relay URL only.
+  - [ ] a client test dials a mailbox with the socket hint withheld, relay
+    URL only.
 
   Done when the A6 spike page registers and drains against the real
   `zink-relay` binary behind an HTTPS reverse proxy.
@@ -211,8 +216,8 @@ The work is mostly plumbing:
 - **`docs/design/transport.md`:** mailbox dials carry the relay URL; the
   `Send` bounds hold on wasm via the adapter bridge. ADR 0004's "settled
   with the PWA client" sentence points here.
-- **`docs/design/relay-lifecycle.md`:** the relay homes its own mailbox
-  endpoint.
+- **SPEC, shipped-relay paragraph:** the relay homes its own mailbox
+  endpoint (done with S1).
 
 ## Follow-ups (not this project)
 

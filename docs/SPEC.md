@@ -458,7 +458,9 @@ visible.
 *(**Shipped relay = all five, in one process.** A device's `RelayEntry` (§3.6) names one
 service that both holds its mailbox and keeps it reachable by key — deliberately the same
 binary, so "which relay do I use" has one answer rather than two, and the two addresses
-cannot drift apart. What the relay still does **not** host is a **Web Push sender**: that
+cannot drift apart. The mailbox endpoint is itself homed on the embedded relay server, so
+a client can reach the mailbox by key through the `relay_url` as well as at its socket
+address — the only route for a client with no UDP. What the relay still does **not** host is a **Web Push sender**: that
 belongs to the future PWA client's path (browser wake, §5.3). Nor does it serve **HTTPS** —
 the embedded relay server speaks plain HTTP, which native clients accept and browsers
 won't; a browser client needs a domain + cert, post-MVP. **Corrected 2026-07-25:** this

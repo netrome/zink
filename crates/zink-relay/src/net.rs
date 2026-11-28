@@ -12,9 +12,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use iroh::Endpoint;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
+use iroh::{Endpoint, RelayConfig, RelayMap, RelayMode, RelayUrl};
 use iroh_blobs::BlobsProtocol;
 use iroh_blobs::provider::events::{EventMask, EventSender, ProviderMessage, RequestMode};
 use zink_protocol::{
@@ -27,6 +27,25 @@ use crate::blobs::push_tag;
 use crate::clock::{Clock, WallClock};
 use crate::mailbox::MailboxService;
 use crate::store::MailboxStore;
+
+/// The relay mode that homes the mailbox endpoint on this process's own
+/// embedded iroh relay server, listening on `relay_http_port`. Homed, the
+/// endpoint is reachable **by key through the relay URL** — the only way
+/// in for a client with no UDP (a browser), and a fallback for any other.
+///
+/// The endpoint reaches the server over loopback; clients reach the same
+/// server under whatever public URL the operator publishes. That works
+/// because the relay server routes by endpoint key, not by URL. No QUIC
+/// address discovery: a relay sits on a public address and has nothing to
+/// discover.
+pub fn home_on_embedded_relay(relay_http_port: u16) -> RelayMode {
+    let url: RelayUrl = format!("http://127.0.0.1:{relay_http_port}")
+        .parse()
+        .expect("a loopback http URL is a valid relay URL");
+    let mut config = RelayConfig::from(url);
+    config.quic = None;
+    RelayMode::Custom(RelayMap::from_iter([config]))
+}
 
 /// Spawn a router serving the mailbox protocol and the encrypted blob cache
 /// (iroh-blobs, SPEC §7) on `endpoint`. Pushes are allowed (uploaders

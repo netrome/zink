@@ -9,7 +9,7 @@ use zink_protocol::{
 };
 use zink_relay::clock::{Clock, SystemClock};
 use zink_relay::mailbox::MailboxService;
-use zink_relay::net::spawn_relay_router;
+use zink_relay::net::{home_on_embedded_relay, spawn_relay_router};
 use zink_relay::store::InMemoryStore;
 
 async fn spawn_relay() -> (iroh::protocol::Router, EndpointAddr) {
@@ -276,4 +276,65 @@ async fn mailbox__should_return_an_error_response_for_garbage_requests() {
     // Then: a clean protocol-level error, not a dropped connection
     let response = MailboxResponse::try_from_bytes(&bytes).expect("decode response");
     assert!(matches!(response.result, MailboxResult::Error { .. }));
+}
+
+/// An in-process iroh relay server on loopback, plain HTTP like the
+/// binary's embedded one. Returns the guard and its port.
+async fn spawn_iroh_relay() -> (iroh_relay::server::Server, u16) {
+    use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
+    let server = Server::spawn(config).await.expect("spawn iroh relay");
+    let port = server.http_addr().expect("relay http addr").port();
+    (server, port)
+}
+
+#[tokio::test]
+#[allow(non_snake_case)]
+async fn mailbox__should_answer_a_client_that_knows_only_its_key_and_relay_url() {
+    // Given: a relay whose mailbox endpoint is homed on its own relay server
+    let (_server, port) = spawn_iroh_relay().await;
+    let relay = Endpoint::builder(presets::Minimal)
+        .relay_mode(home_on_embedded_relay(port))
+        .bind()
+        .await
+        .expect("bind relay endpoint");
+    tokio::time::timeout(std::time::Duration::from_secs(10), relay.online())
+        .await
+        .expect("relay endpoint homes on its own relay server");
+    let relay_id = relay.id();
+    let blob_store = iroh_blobs::store::mem::MemStore::new();
+    let _router = spawn_relay_router(
+        relay,
+        MailboxService::new(InMemoryStore::new()),
+        &blob_store,
+        SystemClock,
+        SystemClock,
+    );
+
+    // And: a client holding no socket address for it, and naming the relay
+    // server by a different URL than the endpoint homed on
+    let public_url: iroh::RelayUrl = format!("http://localhost:{port}")
+        .parse()
+        .expect("relay url");
+    let client = Endpoint::builder(presets::Minimal)
+        .relay_mode(iroh::RelayMode::Custom(public_url.clone().into()))
+        .bind()
+        .await
+        .expect("bind client endpoint");
+
+    // When
+    let connection = client
+        .connect(
+            EndpointAddr::new(relay_id).with_relay_url(public_url),
+            MAILBOX_ALPN,
+        )
+        .await
+        .expect("connect by key through the relay url");
+
+    // Then
+    assert_eq!(
+        request(&connection, MailboxOp::Register).await,
+        MailboxResult::Registered
+    );
 }
