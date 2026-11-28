@@ -26,8 +26,8 @@ The work is mostly plumbing:
    43 commands) moves into a shared crate, so both shells call one
    implementation. The UI's single seam (`app/ui/src/invoke.rs`) gets a
    second backend that calls it in-process.
-4. PWA packaging (manifest, shell-caching service worker, icons) and a
-   hosting story where a relay operator can also serve the app.
+4. PWA packaging (manifest, shell-caching service worker, icons). The app
+   is a plain static bundle, deployed independently of any relay.
 
 ## What a browser device is (and isn't)
 
@@ -56,8 +56,8 @@ The work is mostly plumbing:
 | Decision | Proposed resolution |
 |---|---|
 | `Send` bounds on ports | **Resolved 2026-11-28: drop them.** Ports lose `+ Send` on their futures and `Send + Sync` as supertraits (`'static` stays). The core's three spawns (serve loop, blob-push serve loop, per-request handler) become `spawn_local`, and **every edge runs the client on one single-threaded runtime**: current-thread tokio plus a `LocalSet` natively, the browser's event loop in WASM. Both shells share one runtime model, with no `Send` shim, no `unsafe`, and no `cfg`-split port signatures. Rejected alternatives: a `Send` shim in the browser adapters (an `unsafe` soundness argument that lives forever), and a `MaybeSend` alias (two runtime models, with native multi-threaded and the browser not). The iroh adapter's internal `tokio::spawn`s handle only iroh types and stay as they are; iroh itself runs fine on a current-thread runtime. CPU-heavy work (hashing and encrypting image blobs) now blocks the client thread while it runs; move it to `spawn_blocking` **only if that shows up in practice**. |
-| Who serves the app | The **app host is a trusted role**, distinct from the relay role even when one operator runs both: whoever serves the JS can exfiltrate keys, just as whoever builds the APK can. Tenet 5 constrains *relays*; co-hosting the app is an operator choice, and the docs must say plainly what it trusts. Recorded in the new ADR. |
-| How a relay serves the app | **Reverse proxy, no relay code.** The browser already requires TLS in front of the relay, so one origin serves both: `/relay*` and the iroh-relay probes go to `--relay-port`, everything else is static files from the released PWA bundle. The relay binary gains nothing (dependency discipline). Revisit a built-in `--serve-app <dir>` only if proxy setup proves to be the real barrier. |
+| Who serves the app | The **app host is a trusted role**, separate from the relay role: whoever serves the JS can steal keys, just as whoever builds the APK can. Tenet 5 constrains *relays*; the app host is a different party, even when one person happens to run both, and the docs must say plainly what it trusts. Recorded in the new ADR. |
+| App hosting | **Resolved 2026-11-28: the app is detached from relays.** It is a plain static bundle (HTML, WASM, JS, manifest, service worker) that any HTTPS static host can serve. The relay neither serves nor knows about it, and the app has no privileged relay: it dials whatever relays the user's profile and contacts name. Hosting it next to a relay behind the same reverse proxy is a deployment choice, not a feature. |
 | TLS for relays | **Terminated by the operator's reverse proxy**, as on the home relay today. ADR 0003's `tls: None` stays true of the binary; the ADR gains a note that a browser-reachable relay needs a proxied `https://` `relay_url`. Trust still rests on iroh keys, never on the webPKI cert. |
 | Command-layer sharing | **Extract into a shared crate** (e.g. `app/commands`) exposing one `dispatch(cmd, args)` that runs on the client's thread. It is generic over a small edge port for what differs between shells: emit event, show notification. Tauri reaches it from the client thread's channel; the browser calls it via `spawn_local`. Duplicating the command layer is rejected outright, because two copies would drift on every UI slice. |
 | Keystore at rest | **Parity with native**: plaintext in IndexedDB, as native is a plaintext file today. At-rest encryption remains the keystore follow-up for both shells. |
@@ -133,9 +133,10 @@ The work is mostly plumbing:
 
 ### Phase C: in friends' hands
 
-- **S8 · Hosting guide and live run.** A copy-paste reverse-proxy recipe
-  serving relay and PWA on one origin, plus the PWA bundle as a release
-  artifact. The live run is a browser ↔ Android conversation, text and
+- **S8 · Hosting guide and live run.** The PWA bundle ships as a release
+  artifact, with a copy-paste guide for serving it from any HTTPS static
+  host. One example co-hosts it with a relay behind a single reverse
+  proxy, on separate hostnames or paths. The live run is a browser ↔ Android conversation, text and
   image, through the home relay, including a pairing of browser and phone
   as sibling devices.
 
@@ -158,5 +159,3 @@ The work is mostly plumbing:
   the app installed to the home screen.
 - Camera QR scanning.
 - Keystore at-rest encryption, shared with native.
-- Built-in `--serve-app` on the relay, if the proxy recipe proves too
-  high a bar.
