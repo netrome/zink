@@ -5,6 +5,7 @@ members = [
     "crates/zink-relay",
     "crates/zink-cli",
     "crates/zink-client",
+    "crates/zink-push",
 ]
 # The Tauri app builds standalone: its *desktop* target needs system
 # webkit2gtk libs that headless build machines lack, and Android builds go

@@ -92,7 +92,7 @@ relay drop the stored wake URL.
 | Decision | Proposed resolution |
 |---|---|
 | Who sends to FCM | **A separate `zink-push` binary** (new crate), not the relay. The relay stays app-agnostic and secret-free; OAuth and RSA signing live in the one process that needs them. |
-| Gateway interface | `POST /fcm/<token>` with **no body; a non-empty body is rejected**, so content cannot transit even from a buggy relay. `204` on success, `410` for a dead token, upstream errors passed through. Stateless; an in-memory per-token rate limit is the only abuse control. |
+| Gateway interface | `POST /fcm/<token>` with **no body; a non-empty body is rejected**, so content cannot transit even from a buggy relay. `204` on success, `410` for a dead token, `502` when FCM refuses the gateway itself (credentials, project, message shape), `503` when FCM is unreachable or busy, `429` over the limit. Stateless; an in-memory per-token rate limit (30 per minute) is the only abuse control. `410` is sent only on FCM's own `UNREGISTERED` code, never on a bare `404`: a wrong project id is also a `404`, and calling that a dead token would make every relay forget every wake URL. |
 | FCM message shape | Data-only, `priority: HIGH`, one fixed `collapse_key`, so a phone that was offline gets one wake rather than a backlog. |
 | What the phone does on wake | **Drain, then notify through the existing rules** (petname and preview after local decrypt, own devices silent). A generic "New message" posted straight from the push is rejected as the main path: send-to-self deposits every message to sibling devices, and only the device can tell a sibling from a contact (`notify_arrivals`), so a generic notification would buzz the phone for your own laptop's messages. |
 | Running Rust on wake | A JNI entry point in the app's Rust library that opens the client without the Activity or webview, drains every relay once, and returns the notifications for Kotlin to post. If the app's own client is already running in the process, the wake only tells it to drain. One process-wide guard keeps the two from opening the store at once. **This is the risk spike (S3).** |
@@ -146,15 +146,26 @@ relay drop the stored wake URL.
   - New direct dependencies in `zink-relay`: `reqwest` and `url`, both
     already compiled in through iroh; and tokio's `net` feature, for the
     resolver that refuses names pointing at private addresses.
-- **S2 · `zink-push` gateway.** The service-account OAuth flow (RS256
-  JWT, cached access token), the FCM v1 send, the status mapping, the
-  body refusal, and the rate limit. FCM sits behind a port so the tests
-  run on a double. `deploy/zink-push.service` and a copy-paste guide:
-  create the Firebase project, place the key, run behind the reverse
-  proxy.
-
-  Done when a `curl` to the deployed gateway with a real token produces
-  an FCM delivery receipt.
+- **S2 · `zink-push` gateway.**
+  - [x] The gateway (2026-11-28): new crate `crates/zink-push`. Domain
+    in `gateway.rs` (path → token, body refusal, rate limit, status
+    mapping) over a `Push` port; the FCM adapter in `fcm.rs`
+    (service-account JWT signed RS256, access token cached until a
+    minute before expiry, the v1 send); the hyper edge in `http.rs`.
+    Tested against an in-process stand-in for Google, and by a smoke
+    that runs the relay's own wake sender through a served gateway
+    (`tests/wake_path.rs`). `deploy/zink-push.service` and DEV-SETUP §6
+    cover the Firebase project and the deploy.
+  - [ ] Live check against real FCM: a `curl` to the deployed gateway
+    with a real token produces a delivery. Needs the Firebase project,
+    a gateway host, and a token from S3's debug build.
+  - No crate new to the lockfile: every dependency was already compiled
+    in through iroh.
+  - The FCM token alphabet the gateway accepts (URL-unreserved
+    characters and `:`) is an assumption until S3 sees a real token.
+  - The gateway rate-limits per token only. A stranger posting made-up
+    tokens costs one FCM request each; a per-source limit belongs in
+    the reverse proxy if that is ever abused.
 
 ### Phase B: the phone wakes
 

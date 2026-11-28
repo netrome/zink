@@ -380,3 +380,53 @@ journalctl --user -u zink-relay -n 5   # the running relay logs its version
   SPEC §8's deferred capability grant, not a bigger cap. Reaching it needs
   their device key *and* their relay's dial string — i.e. their QR — so
   there is no internet-scannable surface today.
+
+## 6. Deploying the push gateway
+
+`zink-push` turns a relay's wake POST into an FCM push (project 12). One
+gateway serves one app build: the one built against the same Firebase
+project. It needs a host with HTTPS (a reverse proxy) and holds one secret.
+
+Firebase, once:
+
+1. [console.firebase.google.com](https://console.firebase.google.com) →
+   **Add project**.
+2. In the project: **Add app → Android**, package name `se.blankfors.zink`.
+3. **Project settings → Service accounts → Generate new private key**.
+   This downloads the service-account JSON.
+
+⚠️ That JSON is a credential: anyone holding it can send pushes as the app.
+Copy it straight to the gateway host; do not put it in the repo or on a
+build machine.
+
+On the gateway host:
+
+```sh
+cargo build --release -p zink-push
+cp target/release/zink-push ~/.local/bin/
+mkdir -p ~/zink-push && chmod 700 ~/zink-push
+install -m 600 /path/to/downloaded-key.json ~/zink-push/service-account.json
+cp deploy/zink-push.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now zink-push
+sudo loginctl enable-linger $USER
+journalctl --user -u zink-push -n 5    # version, project id, listen address
+```
+
+Reverse proxy: forward `https://<push-host>/` to `127.0.0.1:4410`.
+
+Check it:
+
+```sh
+curl -i -X POST https://<push-host>/fcm/not-a-real-token
+journalctl --user -u zink-push -n 3
+```
+
+- `502` with `fcm: 400` in the log: Google accepted the key and refused the
+  made-up token. The gateway works.
+- `502` with `token endpoint: …` in the log: Google refused the key.
+- `204`: sent (only with a real token from an installed app).
+- `410`: the token is dead; a relay forgets the wake URL on this answer.
+
+The wake URL an app registers is `https://<push-host>/fcm/<its token>`. A
+relay run with `--wake-hosts` must list `<push-host>`.

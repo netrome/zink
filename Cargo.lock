@@ -5238,6 +5238,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "zink-push"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "ring",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zink-protocol",
+ "zink-relay",
+]
+
+[[package]]
 name = "zink-relay"
 version = "0.1.0"
 dependencies = [
