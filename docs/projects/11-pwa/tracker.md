@@ -83,6 +83,7 @@ The work is mostly plumbing:
 | App hosting | **Resolved 2026-11-28: the app is detached from relays.** It is a plain static bundle (HTML, WASM, JS, manifest, service worker) that any HTTPS static host can serve. The relay neither serves nor knows about it, and the app has no privileged relay: it dials whatever relays the user's profile and contacts name. Hosting it next to a relay behind the same reverse proxy is a deployment choice, not a feature. |
 | TLS for relays | **Terminated by the operator's reverse proxy**, as on the home relay today. ADR 0003's `tls: None` stays true of the binary; the ADR gains a note that a browser-reachable relay needs a proxied `https://` `relay_url`. Trust still rests on iroh keys, never on the webPKI cert. |
 | Command-layer sharing | **Extract into a shared crate** (e.g. `app/commands`) of typed async functions, one per command, generic over a small edge port for what differs between shells: emit event, show notification, window focus. Tauri keeps its `#[tauri::command]` functions as thin forwarders; the web shell maps the UI's command names onto the same functions and runs them via `spawn_local`. Duplicating the command layer is rejected outright, because two copies would drift on every UI slice. |
+| Onboarding a friend | **One artifact carries everything: the inviter's contact record.** It already names the inviter's relays, so a new user who scans it, or opens an invite link holding it, is offered those relays as their own home relays in the same step (S9), then has the inviter as a first contact. The invite link is the same record in a URL fragment (`https://<app>/#ZINK:…`), which the browser never sends to the app host (S10). Adopting is client policy and always a confirmed choice; no wire change. Starting simple: offered only to a user with no home relay yet, and no "don't share my relay" switch, because a record must name its relays to be reachable at all. Who may actually register stays the relay's call (its allow-list), and a refusal already surfaces as such. |
 | Keystore at rest | **Parity with native**: plaintext in IndexedDB, as native is a plaintext file today. At-rest encryption remains the keystore follow-up for both shells. |
 | Testing browser adapters | Core logic is already covered natively on doubles. The open question is how to run the store contract suite against the IndexedDB adapter: `wasm-bindgen-test` in a headless browser (one new dev-dependency, plus a browser in the Nix dev shell) or `node --test` against a JS shim. Decide in S3. |
 | QR scanning | **Camera scanning is in scope** (S7): adding a friend is the first thing a new user does. The camera is `getUserMedia`; decoding needs a bundled decoder, because the built-in `BarcodeDetector` is missing on iOS Safari, Firefox, and most desktop Chrome (to confirm on devices). Proposed: a pure-Rust decoder (e.g. `rqrr`) compiled into the UI's WASM, one new dependency, justified by there being no platform decoder on the phones we most want to onboard. Pasting the `ZINK:` code stays as the fallback. |
@@ -170,19 +171,35 @@ The work is mostly plumbing:
 
 ### Phase C: in friends' hands
 
-- **S9 · Hosting guide and live run.** The PWA bundle ships as a release
+- **S9 · Adopt a contact's relays.** Both shells, in the shared command
+  layer. When a user with no home relay adds a contact, the confirm card
+  offers "use their relay too"; accepting saves those `RelayEntry`s to the
+  profile and registers. A relay that refuses (allow-list) says so and the
+  contact is still added. Onboarding can then start from a friend's code
+  instead of a relay code.
+- **S10 · Invite link.** The web shell reads a `#ZINK:…` fragment at
+  start, clears it from the address bar, and feeds it to the same
+  add-contact flow as a scan: a new user goes name → confirm inviter (and
+  relay, via S9) → done; an existing user just sees the add-contact card.
+  The Me screen gets "copy invite link". The web shell builds it from its
+  own origin; the native app needs to be told the web app's URL, as an
+  optional setting, and shows no link button without it.
+- **S11 · Hosting guide and live run.** The PWA bundle ships as a release
   artifact, with a copy-paste guide for serving it from any HTTPS static
   host. One example co-hosts it with a relay behind a single reverse
   proxy, on separate hostnames or paths. The relay half of the guide
   covers WebSocket upgrade through the proxy and the address-discovery
   port (a `relay_url` with no explicit port means clients expect it on
-  UDP 7842). The live run is a browser ↔ Android conversation, text and
+  UDP 7842), and notes that an allow-listed relay needs each invited
+  friend's key added. The live run starts from an invite link sent by the
+  Android app, then a browser ↔ Android conversation, text and
   image, through the home relay, including a pairing of browser and phone
   as sibling devices.
 
 ## Docs this will touch
 
-- **New ADR:** the browser client as second shell. It supersedes ADR
+- **New ADR:** the browser client as second shell, written when the web
+  shell lands (S6) so it records what was built. It supersedes ADR
   0001's deferral and records the app-host trust role and the
   one-identity-per-origin consequence.
 - **ADR 0003:** a note that a browser-reachable relay needs a proxied
