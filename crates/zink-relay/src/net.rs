@@ -5,7 +5,8 @@
 //! Also owns the **nudge** (live-delivery.md §3): a map of live registered
 //! connections, and a zero-length uni stream to each hosted recipient on
 //! deposit. Transport-level by nature, so it lives here and never enters
-//! `MailboxService`.
+//! `MailboxService`. The same map tells the wake rule (`wake`) whether a
+//! mailbox had a live connection when a deposit landed.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -27,29 +28,36 @@ use crate::blobs::push_tag;
 use crate::clock::{Clock, WallClock};
 use crate::mailbox::MailboxService;
 use crate::store::MailboxStore;
+use crate::wake::{Wake, WakeScheduler};
 
 /// Spawn a router serving the mailbox protocol and the encrypted blob cache
 /// (iroh-blobs, SPEC §7) on `endpoint`. Pushes are allowed (uploaders
 /// deposit encrypted blobs so recipients can fetch after the sender goes
 /// offline); each push writes a timestamped retention tag that bounds the
-/// blob's lifetime (see `blobs`).
+/// blob's lifetime (see `blobs`). `wake` sends the wakes for deposits left
+/// undrained past `wake_grace` (see `wake`).
 pub fn spawn_relay_router<
     S: MailboxStore + fmt::Debug,
     A: Admission,
+    K: Wake,
     C: Clock + Clone + fmt::Debug,
     W: WallClock,
 >(
     endpoint: Endpoint,
     service: MailboxService<S, A>,
     blob_store: &iroh_blobs::api::Store,
+    wake: K,
+    wake_grace: Duration,
     clock: C,
     wall_clock: W,
 ) -> Router {
+    let service = Arc::new(service);
     Router::builder(endpoint)
         .accept(
             MAILBOX_ALPN,
             MailboxHandler {
-                service: Arc::new(service),
+                wakes: WakeScheduler::new(service.clone(), wake, clock.clone(), wake_grace),
+                service,
                 live: Arc::default(),
                 clock,
             },
@@ -115,26 +123,35 @@ struct LiveConnections {
     by_key: HashMap<PublicKey, HashMap<u64, Connection>>,
 }
 
-#[derive(Debug)]
-struct MailboxHandler<S, A, C> {
+struct MailboxHandler<S, A, K, C> {
     service: Arc<MailboxService<S, A>>,
     live: Arc<Mutex<LiveConnections>>,
+    wakes: Arc<WakeScheduler<S, A, K, C>>,
     /// Bounds the nudge fire-and-forget (no raw timers — ADR 0004).
     clock: C,
 }
 
-impl<S, A, C: Clone> Clone for MailboxHandler<S, A, C> {
+/// By hand: a derive would demand `Debug` of every parameter, and iroh's
+/// `ProtocolHandler` requires `Debug` of the handler.
+impl<S, A, K, C> fmt::Debug for MailboxHandler<S, A, K, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MailboxHandler").finish_non_exhaustive()
+    }
+}
+
+impl<S, A, K, C: Clone> Clone for MailboxHandler<S, A, K, C> {
     fn clone(&self) -> Self {
         Self {
             service: self.service.clone(),
             live: self.live.clone(),
+            wakes: self.wakes.clone(),
             clock: self.clock.clone(),
         }
     }
 }
 
-impl<S: MailboxStore + fmt::Debug, A: Admission, C: Clock + Clone + fmt::Debug> ProtocolHandler
-    for MailboxHandler<S, A, C>
+impl<S: MailboxStore + fmt::Debug, A: Admission, K: Wake, C: Clock + Clone + fmt::Debug>
+    ProtocolHandler for MailboxHandler<S, A, K, C>
 {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let caller = PublicKey(*connection.remote_id().as_bytes());
@@ -156,14 +173,26 @@ impl<S: MailboxStore + fmt::Debug, A: Admission, C: Clock + Clone + fmt::Debug> 
                 }) => envelope.core.recipients.iter().copied().collect(),
                 _ => BTreeSet::new(),
             };
-            let response = match request {
-                Some(request) => self.service.handle(caller, request).await,
-                None => malformed(),
+            let (response, landed) = match request {
+                Some(request) => self.service.handle_reporting(caller, request).await,
+                None => (malformed(), Vec::new()),
             };
+            // Before the nudges below, so "live" means live when it landed.
+            // Not gated on the response: a deposit that failed part-way
+            // still landed where it landed.
+            for landed in landed {
+                let live = self
+                    .live
+                    .lock()
+                    .expect("live map lock")
+                    .by_key
+                    .contains_key(&landed.mailbox);
+                self.wakes.landed(landed, live);
+            }
             match response.result {
                 // A registered, still-connected peer is "live": deliveries
                 // for it get a nudge instead of waiting for its next poll.
-                MailboxResult::Registered => {
+                MailboxResult::Registered { .. } => {
                     let mut live = self.live.lock().expect("live map lock");
                     // One session per connection: assign on first register,
                     // reuse if this connection registers again.

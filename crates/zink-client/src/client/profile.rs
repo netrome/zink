@@ -170,7 +170,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                     &self.clock,
                 )
                 .await?;
-                net::register(&connection, &relay).await?;
+                net::register(&connection, &relay, self.config.wake_url.as_ref()).await?;
                 Ok(())
             });
         n0_future::join_all(registrations)

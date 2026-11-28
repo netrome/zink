@@ -18,8 +18,9 @@
 //! ```text
 //! zink-relay [data-dir] [--port <udp-port>] [--relay-port <tcp-port>]
 //!            [--allow-list <file>] [--max-mailboxes <n>] [--blob-budget <MiB>]
+//!            [--wake <public|off|dev>] [--wake-hosts <host,host,...>]
 //!            # defaults: ./zink-relay-data, ephemeral, ephemeral,
-//!            #           open, 128, 2048
+//!            #           open, 128, 2048, public
 //! ```
 //!
 //! A deployed relay wants a fixed `--port` and `--relay-port` so its
@@ -43,13 +44,16 @@ use zink_relay::admission::{AllowListFile, OpenToAll};
 use zink_relay::blobs::{BlobCacheConfig, DEFAULT_BLOB_BUDGET_BYTES, fs_blob_cache};
 use zink_relay::clock::SystemClock;
 use zink_relay::fs::FsMailboxStore;
+use zink_relay::http_wake::HttpWake;
 use zink_relay::mailbox::MailboxService;
 use zink_relay::net::spawn_relay_router;
 use zink_relay::store::{DEFAULT_MAILBOX_MAX_BYTES, DEFAULT_MAX_MAILBOXES};
+use zink_relay::wake::{DEFAULT_WAKE_GRACE, WakePolicy};
 
 const USAGE: &str = "usage: zink-relay [data-dir] [--port <udp-port>] [--relay-port <tcp-port>]
                    [--allow-list <file>] [--max-mailboxes <n>]
                    [--blob-budget <MiB>]
+                   [--wake <public|off|dev>] [--wake-hosts <host,host,...>]
 
   data-dir          where mailboxes, the blob cache, and the relay's identity
                     key live (default: ./zink-relay-data)
@@ -75,6 +79,17 @@ const USAGE: &str = "usage: zink-relay [data-dir] [--port <udp-port>] [--relay-p
                     for your friend is legitimate and won't be on any list —
                     so a size budget, not an allow-list, is what bounds them.
                     Over budget, the sweep evicts oldest-pushed first
+  --wake <public|off|dev>
+                    which wake URLs to honour. A device may register a URL
+                    for the relay to POST (empty body) when its mail sits
+                    undrained; that URL is client-supplied, so this is the
+                    relay making requests to addresses strangers chose.
+                    public: https only, public addresses only, no redirects
+                    (default). off: never. dev: also http and private
+                    addresses, for local testing only
+  --wake-hosts <host,host,...>
+                    as `--wake public`, restricted to these hosts (the push
+                    gateways you are willing to contact)
   -h, --help        this text
   -V, --version     version + build info";
 
@@ -98,6 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         allow_list,
         max_mailboxes,
         blob_budget,
+        wake_policy,
     } = parse_args();
     std::fs::create_dir_all(&data_dir)?;
 
@@ -175,6 +191,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "  → data dir bounded at ≈ {} MiB total",
         (max_mailboxes as u64 * DEFAULT_MAILBOX_MAX_BYTES + blob_budget) / (1 << 20),
     );
+    println!(
+        "  wakes: {}",
+        match &wake_policy {
+            WakePolicy::Off => "off".to_string(),
+            WakePolicy::Public => "any public https URL a device registers".to_string(),
+            WakePolicy::Hosts(hosts) => format!(
+                "https, only to {}",
+                hosts.iter().cloned().collect::<Vec<_>>().join(", ")
+            ),
+            WakePolicy::Dev => "DEV: http and private addresses allowed".to_string(),
+        }
+    );
+    let wake = HttpWake::new(&wake_policy)?;
     // Two admission types monomorphize to two service types; the router is
     // concrete, so each arm builds and spawns its own.
     let router = match allow_list {
@@ -183,15 +212,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // rather than inferred.
         Some(list) => spawn_relay_router(
             endpoint,
-            MailboxService::<_, AllowListFile>::with_admission(mailboxes, list, max_mailboxes),
+            MailboxService::<_, AllowListFile>::with_admission(mailboxes, list, max_mailboxes)
+                .with_wake_policy(wake_policy),
             &blob_store,
+            wake,
+            DEFAULT_WAKE_GRACE,
             SystemClock,
             SystemClock,
         ),
         None => spawn_relay_router(
             endpoint,
-            MailboxService::with_admission(mailboxes, OpenToAll, max_mailboxes),
+            MailboxService::with_admission(mailboxes, OpenToAll, max_mailboxes)
+                .with_wake_policy(wake_policy),
             &blob_store,
+            wake,
+            DEFAULT_WAKE_GRACE,
             SystemClock,
             SystemClock,
         ),
@@ -265,6 +300,7 @@ struct Args {
     allow_list: Option<AllowListFile>,
     max_mailboxes: usize,
     blob_budget: u64,
+    wake_policy: WakePolicy,
 }
 
 /// The flags in [`USAGE`], in any order. `-h`/`-V` print and exit; argument
@@ -281,6 +317,7 @@ fn parse_args() -> Args {
     let mut allow_list = None;
     let mut max_mailboxes = DEFAULT_MAX_MAILBOXES;
     let mut blob_budget = DEFAULT_BLOB_BUDGET_BYTES;
+    let mut wake_policy = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -336,6 +373,32 @@ fn parse_args() -> Args {
                     Err(e) => bad(&format!("--blob-budget: {e}")),
                 }
             }
+            "--wake" | "--wake-hosts" if wake_policy.is_some() => {
+                bad("give one of --wake and --wake-hosts, once");
+            }
+            "--wake" => {
+                wake_policy = Some(match args.next().as_deref() {
+                    Some("public") => WakePolicy::Public,
+                    Some("off") => WakePolicy::Off,
+                    Some("dev") => WakePolicy::Dev,
+                    Some(other) => bad(&format!("--wake: unknown policy {other}")),
+                    None => bad("missing value for --wake"),
+                });
+            }
+            "--wake-hosts" => {
+                let Some(value) = args.next() else {
+                    bad("missing value for --wake-hosts");
+                };
+                let hosts: std::collections::BTreeSet<String> = value
+                    .split(',')
+                    .map(|host| host.trim().to_ascii_lowercase())
+                    .filter(|host| !host.is_empty())
+                    .collect();
+                if hosts.is_empty() {
+                    bad("--wake-hosts needs at least one host");
+                }
+                wake_policy = Some(WakePolicy::Hosts(hosts));
+            }
             flag if flag.starts_with('-') => bad(&format!("unknown flag {flag}")),
             _ if data_dir.is_some() => bad("more than one data-dir given"),
             _ => data_dir = Some(PathBuf::from(arg)),
@@ -348,6 +411,7 @@ fn parse_args() -> Args {
         allow_list,
         max_mailboxes,
         blob_budget,
+        wake_policy: wake_policy.unwrap_or(WakePolicy::Public),
     }
 }
 

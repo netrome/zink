@@ -6,7 +6,7 @@ use std::io;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use zink_protocol::{MessageEnvelope, PublicKey};
+use zink_protocol::{MessageEnvelope, PublicKey, WakeUrl};
 
 use crate::clock::{Clock, SystemClock};
 
@@ -46,11 +46,29 @@ pub trait MailboxStore: Send + Sync + 'static {
     /// registered (no storage for keys that never asked), if the message id
     /// is already present (idempotent sender retries), or if the mailbox is
     /// at its item or byte cap (best-effort skip — draining frees space).
+    ///
+    /// `Some(cursor)` when the envelope was newly stored, `None` for every
+    /// no-op: the wake rule acts on deposits that landed, and a sender's
+    /// retry must not look like a new one.
     fn append(
         &self,
         mailbox: PublicKey,
         envelope: MessageEnvelope,
+    ) -> impl Future<Output = io::Result<Option<u64>>> + Send;
+
+    /// Replace the mailbox's wake URL; `None` clears it. No-op if the
+    /// mailbox is not registered.
+    fn set_wake_url(
+        &self,
+        mailbox: PublicKey,
+        wake: Option<WakeUrl>,
     ) -> impl Future<Output = io::Result<()>> + Send;
+
+    /// The mailbox's wake URL, if it registered one.
+    fn wake_url(
+        &self,
+        mailbox: PublicKey,
+    ) -> impl Future<Output = io::Result<Option<WakeUrl>>> + Send;
 
     /// How many mailboxes are currently registered — what the service's
     /// `max_mailboxes` backstop is checked against before admitting a new
@@ -139,6 +157,7 @@ impl Default for InMemoryStore {
 #[derive(Debug, Default)]
 struct Mailbox {
     last_cursor: u64,
+    wake: Option<WakeUrl>,
     items: Vec<StoredItem>,
 }
 
@@ -155,18 +174,22 @@ impl<C: Clock> MailboxStore for InMemoryStore<C> {
         Ok(())
     }
 
-    async fn append(&self, mailbox: PublicKey, envelope: MessageEnvelope) -> io::Result<()> {
+    async fn append(
+        &self,
+        mailbox: PublicKey,
+        envelope: MessageEnvelope,
+    ) -> io::Result<Option<u64>> {
         let mut mailboxes = self.mailboxes.lock().unwrap();
         let Some(state) = mailboxes.get_mut(&mailbox) else {
-            return Ok(());
+            return Ok(None);
         };
         self.purge_expired(state);
         let id = envelope.id();
         if state.items.iter().any(|item| item.envelope.id() == id) {
-            return Ok(());
+            return Ok(None);
         }
         if state.items.len() >= self.max_items {
-            return Ok(()); // full mailbox — best-effort skip, never an error
+            return Ok(None); // full mailbox — best-effort skip, never an error
         }
         let held: u64 = state
             .items
@@ -174,7 +197,7 @@ impl<C: Clock> MailboxStore for InMemoryStore<C> {
             .map(|item| item.envelope.to_bytes().len() as u64)
             .sum();
         if held + envelope.to_bytes().len() as u64 > self.max_bytes {
-            return Ok(()); // over the byte cap — same best-effort skip
+            return Ok(None); // over the byte cap — same best-effort skip
         }
         state.last_cursor += 1;
         state.items.push(StoredItem {
@@ -182,7 +205,23 @@ impl<C: Clock> MailboxStore for InMemoryStore<C> {
             deposited_at: self.clock.now(),
             envelope,
         });
+        Ok(Some(state.last_cursor))
+    }
+
+    async fn set_wake_url(&self, mailbox: PublicKey, wake: Option<WakeUrl>) -> io::Result<()> {
+        if let Some(state) = self.mailboxes.lock().unwrap().get_mut(&mailbox) {
+            state.wake = wake;
+        }
         Ok(())
+    }
+
+    async fn wake_url(&self, mailbox: PublicKey) -> io::Result<Option<WakeUrl>> {
+        Ok(self
+            .mailboxes
+            .lock()
+            .unwrap()
+            .get(&mailbox)
+            .and_then(|state| state.wake.clone()))
     }
 
     async fn fetch(
@@ -248,8 +287,8 @@ mod tests {
     #[tokio::test]
     async fn fetch__should_drop_items_older_than_the_retention_backstop() {
         // Given: a store with a 100s retention and a deposited envelope
-        let (now, clock) = test_clock();
-        let store = InMemoryStore::with_clock(Duration::from_secs(100), clock);
+        let clock = test_clock();
+        let store = InMemoryStore::with_clock(Duration::from_secs(100), clock.clone());
         let mailbox = DeviceKey::from_seed([2; 32]).public();
         store.register(mailbox).await.unwrap();
         store
@@ -258,7 +297,7 @@ mod tests {
             .unwrap();
 
         // When: time passes beyond the retention window
-        *now.lock().unwrap() += Duration::from_secs(101);
+        clock.advance(Duration::from_secs(101));
 
         // Then: the unacked envelope is gone
         assert!(store.fetch(mailbox, 0).await.unwrap().is_empty());
@@ -267,8 +306,8 @@ mod tests {
     #[tokio::test]
     async fn fetch__should_keep_items_within_the_retention_window() {
         // Given
-        let (now, clock) = test_clock();
-        let store = InMemoryStore::with_clock(Duration::from_secs(100), clock);
+        let clock = test_clock();
+        let store = InMemoryStore::with_clock(Duration::from_secs(100), clock.clone());
         let mailbox = DeviceKey::from_seed([2; 32]).public();
         store.register(mailbox).await.unwrap();
         store
@@ -277,7 +316,7 @@ mod tests {
             .unwrap();
 
         // When: time passes, but not past the window
-        *now.lock().unwrap() += Duration::from_secs(99);
+        clock.advance(Duration::from_secs(99));
 
         // Then
         assert_eq!(store.fetch(mailbox, 0).await.unwrap().len(), 1);
@@ -286,22 +325,22 @@ mod tests {
     #[tokio::test]
     async fn append__should_expire_independently_per_item() {
         // Given: two deposits 60s apart, 100s retention
-        let (now, clock) = test_clock();
-        let store = InMemoryStore::with_clock(Duration::from_secs(100), clock);
+        let clock = test_clock();
+        let store = InMemoryStore::with_clock(Duration::from_secs(100), clock.clone());
         let mailbox = DeviceKey::from_seed([2; 32]).public();
         store.register(mailbox).await.unwrap();
         store
             .append(mailbox, envelope_to(mailbox, b"first"))
             .await
             .unwrap();
-        *now.lock().unwrap() += Duration::from_secs(60);
+        clock.advance(Duration::from_secs(60));
         store
             .append(mailbox, envelope_to(mailbox, b"second"))
             .await
             .unwrap();
 
         // When: the first crosses the window, the second does not
-        *now.lock().unwrap() += Duration::from_secs(60);
+        clock.advance(Duration::from_secs(60));
 
         // Then: only the second remains
         let items = store.fetch(mailbox, 0).await.unwrap();
@@ -312,8 +351,7 @@ mod tests {
     #[tokio::test]
     async fn append__should_skip_deposits_into_a_full_mailbox() {
         // Given: a mailbox capped at 2 items
-        let (_, clock) = test_clock();
-        let store = InMemoryStore::with_config(Duration::from_secs(100), 2, clock);
+        let store = InMemoryStore::with_config(Duration::from_secs(100), 2, test_clock());
         let mailbox = DeviceKey::from_seed([2; 32]).public();
         store.register(mailbox).await.unwrap();
         for body in [b"one".as_slice(), b"two", b"three"] {

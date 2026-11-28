@@ -114,7 +114,9 @@ const USAGE: &str = "usage:
  key backfills by key via the relay url in the stored contact record. recv
  and listen default to the home relays set via my-record. Any command that
  opens a client also takes --connect-timeout-ms <ms> and
- --close-deadline-ms <ms> to tighten the network deadlines)";
+ --close-deadline-ms <ms> to tighten the network deadlines, and
+ --wake-url <url>: registered with each relay the command registers at, for
+ the relay to POST, empty, when this device's mail sits undrained)";
 
 fn keygen(args: &[String]) -> Result<(), String> {
     let path = args.first().ok_or(USAGE)?;
@@ -1119,6 +1121,8 @@ fn blob_drafts(flags: &[(String, String)]) -> Result<Vec<BlobDraft>, String> {
 /// one-shot command pays per invocation; shortening trades that for iroh's
 /// ungraceful-abort warning on stderr. These replace the `ZINK_*_MS` env
 /// back-channel (project 3, P6): tuning is an interface, not a side door.
+/// `--wake-url` is the device's wake URL (project 12); a command run without
+/// it registers with none, which clears one a relay holds.
 async fn open_client(flags: &[(String, String)]) -> Result<Client, String> {
     let mut config = ClientConfig::default();
     if let Some(ms) = optional(flags, "--connect-timeout-ms")? {
@@ -1132,6 +1136,10 @@ async fn open_client(flags: &[(String, String)]) -> Result<Client, String> {
             .parse()
             .map_err(|e| format!("--close-deadline-ms: {e}"))?;
         config.close_deadline = std::time::Duration::from_millis(ms);
+    }
+    if let Some(url) = optional(flags, "--wake-url")? {
+        config.wake_url =
+            Some(zink_protocol::WakeUrl::new(url).map_err(|e| format!("--wake-url: {e}"))?);
     }
     Ok(Client::open_with(&single(flags, "--key")?, config).await?)
 }

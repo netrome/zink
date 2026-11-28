@@ -48,6 +48,33 @@ Status: **resolved for MVP.**
   backstop. A malicious relay can at worst nudge spuriously (= a fetch that finds
   nothing). Rationale and the rejected envelope-push alternative:
   live-delivery.md §3.
+- **The wake (project 12).** `Register` carries an optional **wake URL**; the
+  relay stores the latest one per mailbox (`None` clears it) and answers
+  `Registered { wake_accepted }`. The relay sends that URL **one POST with no
+  body** when a deposit for the mailbox is left undrained:
+  - no live connection for the key when the deposit lands: at once;
+  - a live connection: it is nudged as above, and the wake goes out only if
+    an envelope deposited at or before that one is still unacked after a
+    grace period (`DEFAULT_WAKE_GRACE`, 5 s). A socket frozen by a sleeping
+    phone looks alive to the relay, so "connected" is not proof of delivery;
+  - a deposit that lands while a wake is already pending for the mailbox is
+    covered by it; once the earlier deposits are drained, later ones get
+    their own grace;
+  - a deposit that did not newly store anything (a sender's retry, an
+    unregistered recipient, a full mailbox) schedules nothing;
+  - best-effort: a failed wake is not retried. A `410 Gone` answer makes the
+    relay forget the URL; the device's next `Register` restores one.
+
+  **`WakeUrl` is opaque to the protocol:** a non-empty string of at most
+  `MAX_WAKE_URL_BYTES` (4096), enforced at decode. Only the relay reads it
+  as a URL. **Which URLs a relay contacts is operator policy**, because the
+  URL is client-supplied: the shipped relay defaults to `https` on public
+  addresses with no redirects (`--wake public`), and can be restricted to
+  named hosts (`--wake-hosts`), switched off (`--wake off`), or opened to
+  `http` and private addresses for local testing (`--wake dev`). A relay
+  whose policy refuses the URL **still registers the mailbox** and answers
+  `wake_accepted: false`: it must not let a device believe it will be woken.
+  The wake URL is a bearer capability and is redacted from logs.
 - **Untrusted relay, bounded client.** The client drives the drain loop, so it must
   assume a hostile relay: it abandons a relay that returns a non-advancing `fetch`
   page (cursor ≤ the one requested), rather than looping on its input forever. (A
@@ -67,14 +94,18 @@ Status: **resolved for MVP.**
 ## Messages (BORSH, versioned)
 
 ```
-MailboxRequest  { version: u16, op }
-  op: Register                      // create/refresh the caller's mailbox
+MailboxRequest  { version: u16, op }           // version 2
+  op: Register { wake: Option<WakeUrl> }
+                                    // create/refresh the caller's mailbox;
+                                    // replace (or clear) its wake URL
     | Deposit { envelope }          // store a MessageEnvelope for its recipients
     | Fetch   { after: cursor }     // envelopes deposited after this cursor
     | Ack     { up_to: cursor }     // drop delivered envelopes ≤ cursor
 
-MailboxResponse { version: u16, result }
-  result: Registered
+MailboxResponse { version: u16, result }       // version 2
+  result: Registered { wake_accepted: bool }
+                                                 // true: a wake URL was given
+                                                 // and this relay will POST it
         | Deposited { id }                       // message id — idempotency receipt
         | Envelopes { items: [ {cursor, envelope} ] }
         | Acked
@@ -87,6 +118,13 @@ reading an unknown code — acceptable only because every install is ours. The *
 such addition should ride a `MailboxResponse` version bump instead: since per-type
 versioning landed, `MailboxResponse` can move to 2 and accept `{1, 2}` on its own,
 without disturbing `MessageCore` or anything else (SPEC §10).
+
+**Version 2 (project 12)** changed `Register` and `Registered` in place. Version 1
+is not accepted alongside it: BORSH tags a variant by index, so a unit `Register`
+and `Register { wake }` cannot be told apart within one decoder, and every install
+was still ours. A v2 relay answers a v1 request `Malformed`, in a v2 response the
+v1 client cannot decode, so an old client sees an unsupported-version error:
+relays and clients upgrade together.
 
 - **Cursor** = per-mailbox monotonic deposit index (relay-local, meaningless across
   relays). Each fetched item carries its cursor so the client acks precisely.
@@ -106,3 +144,9 @@ without disturbing `MessageCore` or anything else (SPEC §10).
 - Cursor-based ack (not per-id) — matches the drain pattern; per-id ack can be added
   as a new op if a client ever needs selective ack.
 - Deposit to zero registered recipients is a silent no-op (best-effort, tenet 6).
+- The wake is a URL the relay POSTs, not a push the relay sends: push-service
+  credentials are tied to an app build, and a relay is interchangeable. The POST
+  is empty so that content cannot ride a push even by mistake.
+- Wake on "undrained", not on "disconnected": the relay cannot tell a live
+  connection from a frozen one, and waking on every deposit would push at
+  healthy clients for every message of an active chat.

@@ -219,7 +219,10 @@ pub(crate) fn deposited_frame() -> Vec<u8> {
 }
 
 fn registered_frame() -> Vec<u8> {
-    zink_protocol::MailboxResponse::new(MailboxResult::Registered).to_bytes()
+    zink_protocol::MailboxResponse::new(MailboxResult::Registered {
+        wake_accepted: false,
+    })
+    .to_bytes()
 }
 
 fn acked_frame() -> Vec<u8> {

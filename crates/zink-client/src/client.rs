@@ -67,6 +67,12 @@ pub struct ClientConfig {
     /// What this device accepts from peers pushing blobs to it directly
     /// (project 10 phase B); see `blobs::BlobLimits`.
     pub blob_limits: crate::blobs::BlobLimits,
+    /// Where this device's relays may send a content-free wake when its
+    /// mail sits undrained (project 12). Sent with every `Register`, so
+    /// each relay holds the current one; `None` (the default) clears it.
+    /// Where the URL comes from is the edge's business: a push token on a
+    /// phone, nothing on a desktop.
+    pub wake_url: Option<zink_protocol::WakeUrl>,
 }
 
 impl Default for ClientConfig {
@@ -75,6 +81,7 @@ impl Default for ClientConfig {
             connect_timeout: Duration::from_secs(10),
             close_deadline: Duration::from_secs(5),
             blob_limits: crate::blobs::BlobLimits::default(),
+            wake_url: None,
         }
     }
 }

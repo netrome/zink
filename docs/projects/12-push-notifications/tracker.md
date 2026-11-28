@@ -1,6 +1,7 @@
 # Push notifications: a wake URL, a stateless gateway, FCM
 
-> **Status: 💡 proposed (2026-11-28).** Trigger: notifications on the
+> **Status: 🚧 in progress (started 2026-11-28; S1 landed the same
+> day).** Trigger: notifications on the
 > Android app are unreliable. The C4c design keeps the process alive with
 > a foreground service and a battery exemption, and its recorded limit
 > (live-delivery.md §5) is the one that bites: Android kills the process
@@ -77,7 +78,8 @@ relay drop the stored wake URL.
   arrives; what the relay is willing to POST to is operator policy.
 - **`Register { wake: Option<WakeUrl> }`**, `MailboxRequest` version 2.
   Each `Register` replaces the stored value; `None` clears it. The wake
-  URL is per device, because a mailbox is.
+  URL is per device, because a mailbox is. Version 1 is not accepted
+  alongside: the two `Register` shapes share a variant index.
 - **`Registered { wake_accepted: bool }`**, `MailboxResponse` version 2,
   so a relay that will not POST to that URL says so instead of silently
   never waking (the "never a false acknowledgment" rule).
@@ -96,7 +98,7 @@ relay drop the stored wake URL.
 | Running Rust on wake | A JNI entry point in the app's Rust library that opens the client without the Activity or webview, drains every relay once, and returns the notifications for Kotlin to post. If the app's own client is already running in the process, the wake only tells it to drain. One process-wide guard keeps the two from opening the store at once. **This is the risk spike (S3).** |
 | When the drain can't finish in the wake window | ⚠️ Open. Lean: post a generic "New messages" only in that case, accepting a rare false positive for own-device sends; the alternative is silence until the app is opened. |
 | Wakes for own-device messages | ⚠️ Open. The relay cannot tell a sibling from a contact, so messages sent from your laptop wake your phone, which drains and stays silent. Google may deprioritise high-priority pushes that do not produce a notification. Lean: accept and measure in the live run. The escape hatch is the device registering sender keys the relay should not wake for, which tells the relay which keys are siblings (mailbox-rendezvous-push.md §9 says it never learns that) and so needs its own decision. |
-| Which URLs a relay will POST to | ⚠️ Open; a client-supplied URL is a server-side request forgery surface. Lean: `https` only, no redirects, refuse addresses that resolve to loopback or private ranges, plus an optional operator allow-list of gateway hosts. Allow-list-only is simpler but means every relay operator must opt in to each gateway. |
+| Which URLs a relay will POST to | **Resolved in S1 (2026-11-28): operator policy, `WakePolicy`.** Default `public`: `https` only, no redirects, and addresses that are or resolve to loopback, private, link-local, or reserved ranges are refused. `--wake-hosts` narrows that to named gateways, `--wake off` disables wakes, `--wake dev` allows `http` and private addresses for local testing. Allow-list-only was rejected as the default because every relay operator would have to opt in to each gateway. |
 | Where the gateway URL comes from | **A build-time constant in the app shell**, since the gateway is bound to the APK's Firebase project. Not a user setting. Desktop registers `None`. |
 | Firebase config in the APK | Lean: initialise Firebase from explicit options (project id, app id, API key, sender id) in a small committed config file, without the `google-services` Gradle plugin. These values are public identifiers, not secrets. Confirm in S4. |
 | Token from Kotlin to Rust | Kotlin writes the current token to a file in the app's data directory (on start and on `onNewToken`); the app shell reads it when it builds the wake URL for `register`. No plugin bridge. |
@@ -125,18 +127,25 @@ relay drop the stored wake URL.
 
 ### Phase A: the wake path, no phone needed
 
-- **S1 · Wake URL on the wire and in the relay.** `WakeUrl`, `Register`
-  and `Registered` at version 2, the stored wake URL, the `Wake` port,
-  the wake rule above on the relay's `Clock`, and the URL policy.
-  `zink-client` passes a wake URL through `register` to every relay; the
-  CLI gets a flag for it. Tests on doubles: a deposit with no live
-  connection wakes once; a drained nudge does not wake; an undrained one
-  wakes after the grace period; a duplicate deposit does not; `410`
-  clears the URL; a refused URL registers the mailbox and reports
-  `wake_accepted: false`.
-
-  Done when the CLI registers a wake URL pointing at a local listener and
-  a deposit from a second CLI client makes the listener log one POST.
+- [x] **S1 · Wake URL on the wire and in the relay** (2026-11-28).
+  `WakeUrl`, `Register` and `Registered` at version 2, the stored wake
+  URL (both store adapters), the `Wake` port with its HTTP adapter
+  (`zink-relay/src/http_wake.rs`), the wake rule (`WakeScheduler`,
+  `zink-relay/src/wake.rs`) on the relay's `Clock`, and `WakePolicy`.
+  `ClientConfig::wake_url` rides every `register`; the CLI takes
+  `--wake-url`. The done criterion is the smoke
+  `zink-cli/tests/wake.rs`: one CLI registers a loopback wake URL, a
+  second deposits for it, and the listener receives one empty POST.
+  - The relay's `TestClock` gained the client double's parked-sleep
+    control, which the grace-period tests drive.
+  - A client that registers with no wake URL clears the stored one. S4
+    must have the push token in hand before the app's first `register`,
+    or a start without it un-registers the device's wake until the next.
+  - A relay's refusal of a wake URL is logged by the client, not yet
+    surfaced to the UI; S4 decides whether the app shows it.
+  - New direct dependencies in `zink-relay`: `reqwest` and `url`, both
+    already compiled in through iroh; and tokio's `net` feature, for the
+    resolver that refuses names pointing at private addresses.
 - **S2 · `zink-push` gateway.** The service-account OAuth flow (RS256
   JWT, cached access token), the FCM v1 send, the status mapping, the
   body refusal, and the rate limit. FCM sits behind a port so the tests

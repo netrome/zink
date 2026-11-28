@@ -362,6 +362,18 @@ journalctl --user -u zink-relay -n 5   # the running relay logs its version
   rather than silently reopening it. Without `--allow-list` the relay is open
   to any key and bounded only by `--max-mailboxes` (default 128), which is
   first-come-first-served — fine for a throwaway, not for a shared box.
+- **Wakes.** A device may register a wake URL; the relay POSTs it (empty
+  body) when that device's mail sits undrained. The URL is client-supplied,
+  so the default policy is `https` to public addresses only, no redirects.
+  To contact only the push gateways you choose, or none:
+
+  ```sh
+  # add to the unit's ExecStart, one of:
+  #   --wake-hosts push.example.org
+  #   --wake off
+  ```
+
+  The relay prints the policy in effect on start (`wakes: …`).
 - **What the ceiling does *not* cover:** a full mailbox silently skips new
   deposits, so someone who fills a friend's 8 MiB can crowd out their real
   mail until they drain. Bounding storage is what creates that; the fix is

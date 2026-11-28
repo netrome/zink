@@ -37,6 +37,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         endpoint,
         MailboxService::new(InMemoryStore::new()),
         &blob_store,
+        zink_relay::http_wake::HttpWake::new(&zink_relay::wake::WakePolicy::Off)
+            .expect("build the wake sender"),
+        zink_relay::wake::DEFAULT_WAKE_GRACE,
         zink_relay::clock::SystemClock,
         zink_relay::clock::SystemClock,
     );

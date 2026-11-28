@@ -368,11 +368,20 @@ visible.
   than acknowledging a registration it won't honour — the same "never a false
   acknowledgment" rule as `Deposited`. Declining is not enforcement: the key simply
   uses a relay that will have it, and relays are interchangeable by design.
-- **Wake-on-message:** the *native* MVP client holds a live connection to its
-  relay(s) and receives deliveries forwarded over it ("forward-now"), kept alive by an
-  OS foreground service. The **Web Push gateway** (content-free push → device wakes,
-  authenticates, pulls, decrypts; VAPID + browser push services — an unavoidable
-  non-p2p dependency) is what the future PWA client needs instead.
+- **Wake-on-message:** a connected client holds a live connection to its relay(s)
+  and is nudged over it on each deposit ("forward-now"). For a device that is not
+  draining, `register` may carry a **wake URL**: an opaque, bounded string to the
+  protocol, a URL to the relay. When a deposit for that mailbox sits undrained, the
+  relay sends the URL **one empty POST** — no body, no sender, no count. The device
+  wakes, authenticates, pulls, and decrypts as on any other fetch. What answers the
+  URL is outside the protocol: typically a **push gateway** that turns the POST into
+  a platform push (FCM, Web Push) — an unavoidable non-p2p dependency, and a role
+  separate from relays. Whether a relay contacts a given URL is **relay-operator
+  policy**; a relay that will not says so in its `Registered` answer
+  (`wake_accepted: false`) and hosts the mailbox regardless. The wake URL is a bearer
+  capability: whoever holds it can wake the device, so a client gives it only to
+  relays it registers with. *(Project 12; the native client's foreground service
+  remains until that project's app slices replace it.)*
 - **Retention bounds recoverability.** Peer-to-peer backfill is the *primary* path;
   relay retention is a reluctant, TTL-bounded fallback for offline delivery, kept as
   minimal as possible.
@@ -458,8 +467,9 @@ visible.
 *(**Shipped relay = all five, in one process.** A device's `RelayEntry` (§3.6) names one
 service that both holds its mailbox and keeps it reachable by key — deliberately the same
 binary, so "which relay do I use" has one answer rather than two, and the two addresses
-cannot drift apart. What the relay still does **not** host is a **Web Push sender**: that
-belongs to the future PWA client's path (browser wake, §5.3). Nor does it serve **HTTPS** —
+cannot drift apart. What the relay still does **not** host is a **push sender**: it POSTs
+a device's wake URL (§5.3) and knows nothing of the push service behind it; the credentials
+for FCM or Web Push live in a separate push gateway. Nor does it serve **HTTPS** —
 the embedded relay server speaks plain HTTP, which native clients accept and browsers
 won't; a browser client needs a domain + cert, post-MVP. **Corrected 2026-07-25:** this
 paragraph previously said the shipped relay hosted neither an iroh-relay server nor a Web
@@ -551,6 +561,7 @@ custom conversation views — is **client policy/UX**.
 | `Negative` evaluation | **Read-time only, per the §3.2 voiding rule; a repudiation is published in the issuer's record and served as an endorsement. Addressing exclusion is per-observer policy — MVP: only a disavowal from the observer's own keys or from *the same person* (shared contact entry, or any held `same-person-as` between attester and key — the same-person scoping ignores voiding: a voided link no longer clusters but still scopes whose word counts); third-party negatives warn, never exclude** | §3.3's "a repudiated key drops out of the set" made precise; nothing is enforced, deleted, or arbitrated — mutual disavowals surface, and explicit sends to a disavowed entry still work (the manual override) ([web-of-trust.md](../docs/design/web-of-trust.md) §4, resolved 2026-07-21). |
 
 | Person vs device names | **Two self-claim kinds: `name` names the person ("Mårten"), `device-label` the device ("phone", "laptop") — each issued per device, superseding independently (revision is already scoped per claim kind). Variant appended in-place at v1 (pre-deployment norm)** | One self-claimed string carried two meanings ("mårten laptop"); split, clients render "Mårten · laptop", prefill person and device separately, and cluster by agreeing person names — while profiles stay per-device: person-name drift across one person's devices is legitimate and resolves by revision + agreement ([7-profile-pages](../docs/projects/7-profile-pages/tracker.md) S1, resolved 2026-08-20). |
+| Wake URL | **`Register { wake: Option<WakeUrl> }` (`MailboxRequest` v2) → `Registered { wake_accepted }` (`MailboxResponse` v2). `WakeUrl` is an opaque non-empty string of at most 4096 bytes; each `Register` replaces the stored one and `None` clears it. The relay POSTs it, empty, for a deposit left undrained; which URLs it will contact is operator policy** | Waking a sleeping device needs the platform's push service, which needs credentials tied to an app build — so they cannot live in an interchangeable relay. A URL keeps the relay generic and secret-free and the protocol ignorant of any push vendor; an empty POST keeps content out of the push by construction; `wake_accepted` keeps the relay honest about a wake it will not send ([12-push-notifications](../docs/projects/12-push-notifications/tracker.md) S1, resolved 2026-11-28). |
 | Record relays bind to the publishing device | **A record's `relays` are the rendezvous of the device that published it — its own key, listed first; further listed keys are advisory identity evidence, never addressing. Relays for a key resolve only through that key's own records (read-time provenance classes unchanged); a key with no routable record is unroutable — the existing unroutable-members rule applies** | One relay set must never smear across a key set: a person's devices need not share relays, and depositing for a sibling at the publisher's mailboxes stores what nobody drains while faking the delivery cue. Clients resolve relays per key and deposit for a key only at relays its own records name ([7-profile-pages](../docs/projects/7-profile-pages/tracker.md) S1–S2, resolved 2026-08-20). |
 
 **Still to pin down (implementation-level):** sync-time head/`seq` exchange, relay
@@ -558,7 +569,8 @@ discovery/config UX, and the
 deferred capability/token gating mechanism (added as a versioned field when needed).
 *(The mailbox auth/handshake is resolved and shipped — connection-key auth over the
 `zink-mailbox/1` ALPN, [mailbox-wire-protocol.md](../docs/design/mailbox-wire-protocol.md).
-Web Push specifics move to the future PWA client's scope.)*
+Push-service specifics (FCM, Web Push) belong to the push gateway and the clients, not the
+protocol: §5.3.)*
 
 ---
 

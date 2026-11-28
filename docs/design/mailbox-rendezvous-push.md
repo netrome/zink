@@ -14,6 +14,12 @@ Status: **partially superseded.** ⚠️ marks open decisions.
 > client. The mailbox, rendezvous, retention, and blob sections (§2–§5, §7–§9) are
 > current and shipped; the wire messages are pinned in
 > [mailbox-wire-protocol.md](./mailbox-wire-protocol.md).
+>
+> **§6 superseded again (project 12, 2026-11-28).** The relay does not send Web
+> Push or hold VAPID keys. A device registers a **wake URL**; the relay POSTs it,
+> empty, for a deposit left undrained, and a separate push gateway turns that
+> into FCM or Web Push. §5's `register(push_sub?)` is `Register { wake }`. See
+> mailbox-wire-protocol.md ("The wake") and SPEC §5.3.
 
 ---
 
@@ -191,6 +197,10 @@ works, but no native wrapper is planned for the MVP.
 - Per deposit: `sender` and `recipients` (both plaintext in the message core), sizes,
   timing — independent of how the deposit is authenticated.
 - Via the push service: that a device was woken, and when.
+- The device's wake URL, if it registered one: which push gateway it uses and
+  its push token, a stable handle for that install. The gateway and the push
+  service behind it learn that the token was woken, when, and from which relay
+  address; neither sees a zink key or any content.
 
 Never: message content, identity clustering, or ordering. Running your own relay is the
 mitigation; the protocol assumes the relay is untrusted regardless.

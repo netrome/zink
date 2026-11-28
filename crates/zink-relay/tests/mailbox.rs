@@ -5,28 +5,53 @@ use iroh::endpoint::{Connection, presets};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
 use zink_protocol::{
     DeviceKey, KeyCommitment, MAILBOX_ALPN, MAX_RESPONSE_BYTES, MailboxOp, MailboxRequest,
-    MailboxResponse, MailboxResult, MessageCore, MessageEnvelope, Versioned,
+    MailboxResponse, MailboxResult, MessageCore, MessageEnvelope, Versioned, WakeUrl,
 };
 use zink_relay::clock::{Clock, SystemClock};
 use zink_relay::mailbox::MailboxService;
 use zink_relay::net::spawn_relay_router;
 use zink_relay::store::InMemoryStore;
+use zink_relay::wake::{Wake, WakeOutcome, WakeTarget};
 
 async fn spawn_relay() -> (iroh::protocol::Router, EndpointAddr) {
+    let (router, addr, _wakes) = spawn_relay_recording_wakes().await;
+    (router, addr)
+}
+
+/// Hands each wake's URL to the test instead of sending it.
+struct ChannelWake(tokio::sync::mpsc::UnboundedSender<String>);
+
+impl Wake for ChannelWake {
+    async fn wake(&self, target: &WakeTarget) -> WakeOutcome {
+        let _ = self.0.send(target.url().to_string());
+        WakeOutcome::Sent
+    }
+}
+
+/// A relay whose wakes land on the returned channel. Zero grace: a deposit
+/// left undrained is woken for at once, live connection or not.
+async fn spawn_relay_recording_wakes() -> (
+    iroh::protocol::Router,
+    EndpointAddr,
+    tokio::sync::mpsc::UnboundedReceiver<String>,
+) {
     let endpoint = Endpoint::builder(presets::Minimal)
         .bind()
         .await
         .expect("bind relay endpoint");
     let addr = endpoint.addr();
     let blob_store = iroh_blobs::store::mem::MemStore::new();
+    let (wake_tx, wake_rx) = tokio::sync::mpsc::unbounded_channel();
     let router = spawn_relay_router(
         endpoint,
         MailboxService::new(InMemoryStore::new()),
         &blob_store,
+        ChannelWake(wake_tx),
+        std::time::Duration::ZERO,
         SystemClock,
         SystemClock,
     );
-    (router, addr)
+    (router, addr, wake_rx)
 }
 
 /// A client endpoint whose iroh key matches `DeviceKey::from_seed([seed; 32])` —
@@ -85,8 +110,10 @@ async fn mailbox__should_deliver_a_deposit_from_one_endpoint_to_another() {
     let (_router, relay_addr) = spawn_relay().await;
     let (_b_endpoint, b) = client(2, &relay_addr).await;
     assert_eq!(
-        request(&b, MailboxOp::Register).await,
-        MailboxResult::Registered
+        request(&b, MailboxOp::Register { wake: None }).await,
+        MailboxResult::Registered {
+            wake_accepted: false
+        }
     );
 
     // When: A deposits an envelope addressed to B
@@ -129,7 +156,7 @@ async fn mailbox__should_dedup_a_retried_deposit_over_the_wire() {
     // Given: a relay with B registered
     let (_router, relay_addr) = spawn_relay().await;
     let (_b_endpoint, b) = client(2, &relay_addr).await;
-    request(&b, MailboxOp::Register).await;
+    request(&b, MailboxOp::Register { wake: None }).await;
 
     // When: the sender retries the same deposit (e.g. after a lost ack)
     let (_a_endpoint, a) = client(1, &relay_addr).await;
@@ -159,7 +186,7 @@ async fn nudge__should_reach_a_live_registered_recipient_on_deposit() {
     // Given: B registered and holding its connection open (= live)
     let (_router, relay_addr) = spawn_relay().await;
     let (_b_endpoint, b) = client(2, &relay_addr).await;
-    request(&b, MailboxOp::Register).await;
+    request(&b, MailboxOp::Register { wake: None }).await;
 
     // When: A deposits an envelope addressed to B
     let (_a_endpoint, a) = client(1, &relay_addr).await;
@@ -193,12 +220,12 @@ async fn nudge__should_go_to_the_newest_connection_when_a_device_reconnects() {
     // Given: B registers, drops that connection, and registers anew
     let (_router, relay_addr) = spawn_relay().await;
     let (b_endpoint, b_old) = client(2, &relay_addr).await;
-    request(&b_old, MailboxOp::Register).await;
+    request(&b_old, MailboxOp::Register { wake: None }).await;
     b_old.close(0u32.into(), b"reconnect");
     drop(b_old);
     drop(b_endpoint);
     let (_b_endpoint, b) = client(2, &relay_addr).await;
-    request(&b, MailboxOp::Register).await;
+    request(&b, MailboxOp::Register { wake: None }).await;
 
     // When: A deposits for B
     let (_a_endpoint, a) = client(1, &relay_addr).await;
@@ -229,12 +256,12 @@ async fn nudge__should_survive_a_second_connection_registering_and_closing() {
     // evict the subscription from the nudge path.
     let (_router, relay_addr) = spawn_relay().await;
     let (b_endpoint, b_sub) = client(2, &relay_addr).await;
-    request(&b_sub, MailboxOp::Register).await;
+    request(&b_sub, MailboxOp::Register { wake: None }).await;
     let b_poll = b_endpoint
         .connect(relay_addr.clone(), MAILBOX_ALPN)
         .await
         .expect("second connection");
-    request(&b_poll, MailboxOp::Register).await;
+    request(&b_poll, MailboxOp::Register { wake: None }).await;
     b_poll.close(0u32.into(), b"poll done");
     drop(b_poll);
 
@@ -276,4 +303,52 @@ async fn mailbox__should_return_an_error_response_for_garbage_requests() {
     // Then: a clean protocol-level error, not a dropped connection
     let response = MailboxResponse::try_from_bytes(&bytes).expect("decode response");
     assert!(matches!(response.result, MailboxResult::Error { .. }));
+}
+
+#[tokio::test]
+#[allow(non_snake_case)]
+async fn wake__should_post_the_registered_url_for_a_deposit_left_undrained() {
+    // Given: B registered a wake URL
+    let (_router, relay_addr, mut wakes) = spawn_relay_recording_wakes().await;
+    let (_b_endpoint, b) = client(2, &relay_addr).await;
+    let wake = WakeUrl::new("https://push.example/fcm/b-token").unwrap();
+    assert_eq!(
+        request(&b, MailboxOp::Register { wake: Some(wake) }).await,
+        MailboxResult::Registered {
+            wake_accepted: true
+        }
+    );
+
+    // When: A deposits for B, and B does not drain
+    let (_a_endpoint, a) = client(1, &relay_addr).await;
+    let deposit = MailboxOp::Deposit {
+        envelope: Box::new(envelope_from_1_to_2()),
+    };
+    request(&a, deposit.clone()).await;
+
+    // Then: B's URL is woken
+    let woken = SystemClock
+        .timeout(std::time::Duration::from_secs(5), wakes.recv())
+        .await
+        .expect("woken within the timeout");
+    assert_eq!(woken.as_deref(), Some("https://push.example/fcm/b-token"));
+
+    // And: A's retry of the same deposit does not wake again. The second,
+    // distinct deposit's wake arriving next proves the retry sent none.
+    request(&a, deposit).await;
+    let mut second = envelope_from_1_to_2();
+    second.core.body = vec![0x02];
+    let second = MessageEnvelope::new(second.core, &DeviceKey::from_seed([1; 32]));
+    request(
+        &a,
+        MailboxOp::Deposit {
+            envelope: Box::new(second),
+        },
+    )
+    .await;
+    SystemClock
+        .timeout(std::time::Duration::from_secs(5), wakes.recv())
+        .await
+        .expect("second deposit woken within the timeout");
+    assert!(wakes.try_recv().is_err());
 }

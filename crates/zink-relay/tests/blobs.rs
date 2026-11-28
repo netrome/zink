@@ -36,6 +36,10 @@ async fn spawn_relay_with(
         endpoint,
         MailboxService::new(InMemoryStore::new()),
         &blob_store,
+        // No test here registers a wake URL, so this never sends.
+        zink_relay::http_wake::HttpWake::new(&zink_relay::wake::WakePolicy::Off)
+            .expect("build the wake sender"),
+        zink_relay::wake::DEFAULT_WAKE_GRACE,
         SystemClock,
         SystemClock,
     );

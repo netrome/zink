@@ -14,6 +14,7 @@ use iroh::endpoint::presets;
 use zink_relay::mailbox::MailboxService;
 use zink_relay::net::spawn_relay_router;
 use zink_relay::store::InMemoryStore;
+use zink_relay::wake::WakePolicy;
 
 /// How long to wait for a line a listener is expected to print. Generous —
 /// it bounds a hang, it is not a delay anyone pays: the waits are reactive,
@@ -170,6 +171,24 @@ pub async fn spawn_relay_at(
     secret: iroh::SecretKey,
     port: u16,
 ) -> (iroh::protocol::Router, String) {
+    // No wake URL is registered against these relays, so nothing is sent.
+    spawn_relay_waking(
+        secret,
+        port,
+        WakePolicy::Off,
+        zink_relay::wake::DEFAULT_WAKE_GRACE,
+    )
+    .await
+}
+
+/// `spawn_relay_at` with the wake side chosen by the caller: which wake
+/// URLs the relay honours, and how long a live connection gets to drain.
+pub async fn spawn_relay_waking(
+    secret: iroh::SecretKey,
+    port: u16,
+    wake_policy: WakePolicy,
+    wake_grace: Duration,
+) -> (iroh::protocol::Router, String) {
     let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(secret)
         .bind_addr(std::net::SocketAddr::from((
@@ -185,8 +204,10 @@ pub async fn spawn_relay_at(
     let blob_store = iroh_blobs::store::mem::MemStore::new();
     let router = spawn_relay_router(
         endpoint,
-        MailboxService::new(InMemoryStore::new()),
+        MailboxService::new(InMemoryStore::new()).with_wake_policy(wake_policy.clone()),
         &blob_store,
+        zink_relay::http_wake::HttpWake::new(&wake_policy).expect("build the wake sender"),
+        wake_grace,
         zink_relay::clock::SystemClock,
         zink_relay::clock::SystemClock,
     );

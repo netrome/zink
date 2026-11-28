@@ -38,7 +38,7 @@ pub async fn spike_register(
         .open_bi()
         .await
         .map_err(|e| JsError::new(&format!("open stream: {e}")))?;
-    send.write_all(&MailboxRequest::new(MailboxOp::Register).to_bytes())
+    send.write_all(&MailboxRequest::new(MailboxOp::Register { wake: None }).to_bytes())
         .await
         .map_err(|e| JsError::new(&format!("send: {e}")))?;
     send.finish()
@@ -52,7 +52,7 @@ pub async fn spike_register(
         .map_err(|e| JsError::new(&format!("decode: {e}")))?
         .result
     {
-        MailboxResult::Registered => Ok(format!(
+        MailboxResult::Registered { .. } => Ok(format!(
             "registered mailbox for {} via {}",
             endpoint.id(),
             relay_url
