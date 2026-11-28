@@ -85,7 +85,7 @@ The work is mostly plumbing:
 | Command-layer sharing | **Extract into a shared crate** (e.g. `app/commands`) of typed async functions, one per command, generic over a small edge port for what differs between shells: emit event, show notification, window focus. Tauri keeps its `#[tauri::command]` functions as thin forwarders; the web shell maps the UI's command names onto the same functions and runs them via `spawn_local`. Duplicating the command layer is rejected outright, because two copies would drift on every UI slice. |
 | Keystore at rest | **Parity with native**: plaintext in IndexedDB, as native is a plaintext file today. At-rest encryption remains the keystore follow-up for both shells. |
 | Testing browser adapters | Core logic is already covered natively on doubles. The open question is how to run the store contract suite against the IndexedDB adapter: `wasm-bindgen-test` in a headless browser (one new dev-dependency, plus a browser in the Nix dev shell) or `node --test` against a JS shim. Decide in S2. |
-| QR scanning | **Paste the `ZINK:` code** for v1; camera scanning (`BarcodeDetector`/`getUserMedia`) is a follow-up. |
+| QR scanning | **Camera scanning is in scope** (S7): adding a friend is the first thing a new user does. The camera is `getUserMedia`; decoding needs a bundled decoder, because the built-in `BarcodeDetector` is missing on iOS Safari, Firefox, and most desktop Chrome (to confirm on devices). Proposed: a pure-Rust decoder (e.g. `rqrr`) compiled into the UI's WASM, one new dependency, justified by there being no platform decoder on the phones we most want to onboard. Pasting the `ZINK:` code stays as the fallback. |
 
 ## Constraints fixed by canon
 
@@ -155,14 +155,22 @@ The work is mostly plumbing:
   notifications via the Notification API while the app is open, and the
   periodic refresh. The single-instance Web Locks guard lands here. Add a
   build script producing `app/dist-web/`.
-- **S7 · PWA packaging.** Manifest, icons, and a service worker that
+- **S7 · Camera QR scanning.** The web shell answers the UI's existing
+  `plugin:barcode-scanner|scan` and `cancel` commands with its own camera
+  overlay (`<video>` preview, frames via a canvas to the decoder), so the
+  three scan screens are unchanged. Starts with a spike: decode a real
+  `ZINK:` contact record, which is a dense code, from a phone camera on
+  iOS Safari and Android Chrome. If the bundled decoder is flaky there,
+  use `BarcodeDetector` where present and the bundled one elsewhere.
+  Camera denied or absent falls back to paste.
+- **S8 · PWA packaging.** Manifest, icons, and a service worker that
   caches the app shell, so the app works offline and is installable. A
   new deploy must reach users: the worker activates a new version on the
   next launch rather than serving the old shell indefinitely.
 
 ### Phase C: in friends' hands
 
-- **S8 · Hosting guide and live run.** The PWA bundle ships as a release
+- **S9 · Hosting guide and live run.** The PWA bundle ships as a release
   artifact, with a copy-paste guide for serving it from any HTTPS static
   host. One example co-hosts it with a relay behind a single reverse
   proxy, on separate hostnames or paths. The relay half of the guide
@@ -194,7 +202,6 @@ The work is mostly plumbing:
 - **Web Push:** a VAPID sender on the relay, plus a push-subscription wire
   message (a SPEC change), sending content-free wakes. On iOS this needs
   the app installed to the home screen.
-- Camera QR scanning.
 - Keystore at-rest encryption, shared with native.
 - A Content-Security-Policy for the web shell. With a plaintext key in
   IndexedDB, any script injection is a key theft; worth doing if the PWA
