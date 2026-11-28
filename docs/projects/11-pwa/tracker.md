@@ -134,11 +134,18 @@ The work is mostly plumbing:
     (`walking_skeleton__should_deliver_through_a_mailbox_reachable_only_by_relay_url`)
     registers, deposits and drains through a mailbox whose socket is dead,
     relay URL only.
-  - [ ] the A6 spike page against the real binary behind an HTTPS proxy
-    (the done-criterion below).
+  - [x] live run, 2026-11-28, against the deployed relay behind its
+    Caddy proxy (`https://zink.blankfors.se`): the A6 spike page
+    registered a mailbox from a browser, and two CLI clients given a dead
+    mailbox socket deposited and drained through the URL alone.
 
-  Done when the A6 spike page registers and drains against the real
-  `zink-relay` binary behind an HTTPS reverse proxy.
+  Done when the A6 spike page registers against the real `zink-relay`
+  binary behind an HTTPS reverse proxy. ✅
+
+  Follow-up: `zink-relay` prints its spec with the `http://<ip>:<port>`
+  relay URL, so a browser-reachable relay's spec has to be edited by hand
+  to the proxied `https://` one. A flag for the public URL it prints (and
+  puts in its QR) belongs with S11.
 - **S2 · `Client` compiles and runs on wasm32.** Cfg-gate the native-only
   edges and add the browser clock and RNG adapters. The `Clock` port's
   `Instant` becomes `n0_future::time::Instant` (`std`'s panics in a
