@@ -222,6 +222,15 @@ fn App() -> impl IntoView {
     };
 
     view! {
+        // Above both the takeover and the app: setup has problems to
+        // report too (a name not chosen, a relay that refused).
+        <div
+            id="status"
+            class=move || status.get().1
+            on:click=move |_| status.set((String::new(), ""))
+        >
+            {move || status.get().0}
+        </div>
         {move || {
             if onboarding.get() {
                 return view! {
@@ -234,13 +243,6 @@ fn App() -> impl IntoView {
                     .into_any();
             }
             view! {
-                <div
-                    id="status"
-                    class=move || status.get().1
-                    on:click=move |_| status.set((String::new(), ""))
-                >
-                    {move || status.get().0}
-                </div>
         {move || match view.get() {
             View::Chats => view! {
                 <ChatsView

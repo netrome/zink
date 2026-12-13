@@ -34,6 +34,19 @@ impl std::fmt::Display for Key {
 /// the protocol's tests pin the literal.
 pub const RELAY_QR_PREFIX: &str = "ZINK-RELAY:";
 
+/// The contact-record code prefix — the webview's routing copy of the
+/// protocol's `ZINK:` (see `RELAY_QR_PREFIX` for why it is a copy).
+pub const CONTACT_QR_PREFIX: &str = "ZINK:";
+
+/// Whether scanned or pasted text is a person's code rather than a
+/// relay's or something else. Routing only: the command layer parses and
+/// verifies. Case-tolerant, as the parser is.
+pub fn is_contact_code(text: &str) -> bool {
+    text.trim_start()
+        .get(..CONTACT_QR_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(CONTACT_QR_PREFIX))
+}
+
 /// Everything the UI needs on load, in one call.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AppState {
@@ -89,6 +102,31 @@ pub struct AddPreview {
     pub changes: Vec<String>,
     /// The record's verified self-claimed name — the new-person prefill.
     pub name: Option<String>,
+    /// The relays the record names, offered as this device's own home
+    /// relays (project 11 S9) — a new person's record only, and only
+    /// while this device has no home relay. Empty otherwise: no offer.
+    pub adoptable_relays: Vec<RelayOffer>,
+}
+
+/// A relay a contact's record names, as an offer to use it too.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RelayOffer {
+    /// The full spec (`dial[#relay-url]`) — what `set_profile` takes.
+    pub spec: String,
+    /// Render-ready short form: the relay's URL, else its address.
+    pub label: String,
+}
+
+/// What the relays of a contact's record said when asked for a mailbox
+/// (S9). Every relay asked lands in exactly one of the two lists.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MailboxAnswers {
+    /// Full specs of the relays that gave this device a mailbox — ready
+    /// to save as home relays.
+    pub granted: Vec<String>,
+    /// Render-ready lines for the rest: which relay, and whether it
+    /// refused or could not be reached.
+    pub declined: Vec<String>,
 }
 
 /// One people-list / picker row — a **person** (project 7 S2/S3): the

@@ -224,8 +224,16 @@ pub(crate) fn deposited_frame() -> Vec<u8> {
     .to_bytes()
 }
 
-fn registered_frame() -> Vec<u8> {
+pub(crate) fn registered_frame() -> Vec<u8> {
     zink_protocol::MailboxResponse::new(MailboxResult::Registered).to_bytes()
+}
+
+/// A relay turning a registration down (its allow-list, its capacity).
+pub(crate) fn refused_frame() -> Vec<u8> {
+    zink_protocol::MailboxResponse::new(MailboxResult::Error {
+        code: zink_protocol::MailboxErrorCode::Refused,
+    })
+    .to_bytes()
 }
 
 fn acked_frame() -> Vec<u8> {

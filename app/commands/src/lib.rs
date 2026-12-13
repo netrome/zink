@@ -14,12 +14,14 @@ use std::sync::{Arc, Mutex};
 use data_encoding::BASE64;
 use zink_app_dto::{
     AddPreview, AppState, BlobInfo, ContactRow, Conversation, ConversationMembers, DeviceCard,
-    DeviceRow, FriendLens, Inbox, Key, LabelConflict, MemberRow, Message, OutgoingImage,
-    PersonInfo, PersonPage, PersonRef, QrPayload, RecordPreview, RelayRow, SiblingOffer,
-    StrangerInfo, SubjectAsk, UnknownMember, WhoIsCandidate, WhoIsReport,
+    DeviceRow, FriendLens, Inbox, Key, LabelConflict, MailboxAnswers, MemberRow, Message,
+    OutgoingImage, PersonInfo, PersonPage, PersonRef, QrPayload, RecordPreview, RelayOffer,
+    RelayRow, SiblingOffer, StrangerInfo, SubjectAsk, UnknownMember, WhoIsCandidate, WhoIsReport,
 };
-use zink_client::{Client, RecordMatch, RecordUpdate, RelaySource, ResolvedName, hex};
-use zink_protocol::{BlobDraft, BlobHash, BlobKind, ContactRecord, MessageId, PublicKey};
+use zink_client::{Client, Error, RecordMatch, RecordUpdate, RelaySource, ResolvedName, hex};
+use zink_protocol::{
+    BlobDraft, BlobHash, BlobKind, ContactRecord, MessageId, PublicKey, RelayEntry,
+};
 
 /// Everything a shell provides, as one bound. Blanket-implemented.
 pub trait Edge: Emit + Notify + Locate + Clone {}
@@ -364,21 +366,61 @@ impl<E: Edge> Commands<E> {
         let record = ContactRecord::from_qr_string(&payload).map_err(|e| format!("record: {e}"))?;
         let client = self.client().await?;
         match client.preview_contact(&record).await? {
-            RecordMatch::New { suggested_petname } => Ok(AddPreview {
-                updates: None,
-                changes: vec![],
-                name: suggested_petname,
-            }),
+            RecordMatch::New { suggested_petname } => {
+                // A device with no home relay is offered the new person's
+                // (S9): theirs is the one relay we know lets them be
+                // reached, and often the only one a newcomer has heard of.
+                let adoptable_relays = if client.home_relays().await.is_empty() {
+                    record.relays.iter().map(relay_offer).collect()
+                } else {
+                    vec![]
+                };
+                Ok(AddPreview {
+                    updates: None,
+                    changes: vec![],
+                    name: suggested_petname,
+                    adoptable_relays,
+                })
+            }
             RecordMatch::Update(update) => Ok(AddPreview {
                 name: update.new_name.clone(),
                 changes: change_lines(&update),
                 updates: Some(update.petname),
+                adoptable_relays: vec![],
             }),
             RecordMatch::Ambiguous { petnames } => Err(format!(
                 "record shares keys with multiple contacts ({}) — not stored",
                 petnames.join(", ")
             )),
         }
+    }
+
+    /// Ask the relays a contact's record names for a mailbox of our own
+    /// (S9) — the confirmed half of adopting them. Saves nothing: the
+    /// relays that said yes come back as specs for `set_profile`, the rest
+    /// as lines saying which and why. A relay decides for itself who it
+    /// serves, so a refusal is an answer, not a failure of this call.
+    pub async fn request_mailboxes(&self, payload: String) -> Result<MailboxAnswers, String> {
+        let record = ContactRecord::from_qr_string(&payload).map_err(|e| format!("record: {e}"))?;
+        let client = self.client().await?;
+        let outcomes = client.register_at(&record.relays).await;
+        let mut answers = MailboxAnswers {
+            granted: vec![],
+            declined: vec![],
+        };
+        for (relay, outcome) in record.relays.iter().zip(outcomes) {
+            let label = relay_offer(relay).label;
+            match outcome {
+                Ok(()) => answers.granted.push(relay.to_spec()),
+                Err(Error::MailboxRefused(_)) => answers.declined.push(format!(
+                    "{label} refused: its operator decides who gets a mailbox there"
+                )),
+                Err(error) => answers.declined.push(format!(
+                    "{label} could not be reached from this device ({error})"
+                )),
+            }
+        }
+        Ok(answers)
     }
 
     /// The confirmed update act (R1): replace the overlapped contact's stored
@@ -1172,6 +1214,7 @@ impl<E: Edge> Commands<E> {
             set_profile(name, relays, device_label),
             add_contact(payload, petname),
             preview_contact(payload),
+            request_mailboxes(payload),
             update_contact(payload),
             rename_contact(current, new),
             set_local_avatar(key, image),
@@ -1315,6 +1358,22 @@ async fn disavowal_lines(client: &Client, key: PublicKey) -> Result<Vec<String>,
 
 /// The update card's change list, render-ready (petnames stay untouched —
 /// the card only shows what *their* record changes).
+/// A relay as an offer: its spec, and the short form a person can read —
+/// the URL when it has one, else the address part of the dial string.
+fn relay_offer(relay: &RelayEntry) -> RelayOffer {
+    let address = relay
+        .mailbox
+        .split_once('@')
+        .map_or(relay.mailbox.as_str(), |(_, address)| address);
+    RelayOffer {
+        spec: relay.to_spec(),
+        label: relay
+            .relay_url
+            .clone()
+            .unwrap_or_else(|| address.to_string()),
+    }
+}
+
 fn change_lines(update: &RecordUpdate) -> Vec<String> {
     let claim = |name: &Option<String>| name.clone().unwrap_or_else(|| "(none)".to_string());
     let mut lines = Vec::new();
@@ -1913,5 +1972,48 @@ mod tests {
         // Then: the command itself answered — it got the payload
         let error = result.expect_err("no record to inspect");
         assert!(error.starts_with("record: "), "{error}");
+    }
+
+    /// A stranger's code, naming one relay by address and one by URL.
+    fn code_naming_two_relays() -> (String, Vec<RelayEntry>) {
+        let key = zink_protocol::DeviceKey::from_seed([7; 32]).public();
+        let dial = |port: u16| format!("{}@203.0.113.9:{port}", hex::encode(&key.0));
+        let relays = vec![
+            RelayEntry {
+                mailbox: dial(4400),
+                relay_url: None,
+            },
+            RelayEntry {
+                mailbox: dial(4500),
+                relay_url: Some("https://relay.example".to_string()),
+            },
+        ];
+        let record = ContactRecord::new(vec![key], vec![], relays.clone());
+        (record.to_qr_string(), relays)
+    }
+
+    #[tokio::test]
+    async fn preview_contact__should_offer_a_new_persons_relays_to_a_device_with_none() {
+        // Given
+        let commands = commands("offer-relays");
+        let (payload, relays) = code_naming_two_relays();
+
+        // When
+        let preview = commands.preview_contact(payload).await.expect("preview");
+
+        // Then
+        assert_eq!(
+            preview.adoptable_relays,
+            vec![
+                RelayOffer {
+                    spec: relays[0].to_spec(),
+                    label: "203.0.113.9:4400".to_string(),
+                },
+                RelayOffer {
+                    spec: relays[1].to_spec(),
+                    label: "https://relay.example".to_string(),
+                },
+            ]
+        );
     }
 }

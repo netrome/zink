@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
-use zink_app_dto::{AddPreview, AppState, Key, RELAY_QR_PREFIX, SiblingOffer};
+use zink_app_dto::{
+    AddPreview, AppState, Key, MailboxAnswers, QrPayload, RELAY_QR_PREFIX, RelayOffer, SiblingOffer,
+};
 
 use crate::{NoArgs, avatar_data_url, invoke};
 
@@ -15,6 +17,17 @@ struct PendingUpdate {
     payload: String,
     petname: String,
     changes: Vec<String>,
+}
+
+/// A new person's code, scanned or pasted while this device has no home
+/// relay (project 11 S9): held for the user to say whether their relays
+/// should become ours too, before the contact is added either way.
+#[derive(Clone)]
+struct PendingAdoption {
+    payload: String,
+    /// What they call themselves, if the code says.
+    name: Option<String>,
+    offers: Vec<RelayOffer>,
 }
 
 /// The add-contact form's in-progress edits (S4, U8): App-lifetime signals,
@@ -62,8 +75,15 @@ pub(crate) fn PeopleView(
     // A scanned record matching an existing contact, awaiting the confirm
     // card (R1) — Some switches the composer to the card.
     let pending = RwSignal::new(None::<PendingUpdate>);
+    // A new person's code whose relays are on offer (S9) — Some switches
+    // the composer to that card.
+    let adoption = RwSignal::new(None::<PendingAdoption>);
+    // True while the offered relays are being asked for a mailbox.
+    let asking = RwSignal::new(false);
 
-    let add = move |payload: String| {
+    // `but`: what went wrong beside the add (a relay that said no), told
+    // together with the add so neither message buries the other.
+    let add = move |payload: String, but: Option<String>| {
         let petname = new_name.get_untracked();
         let petname = (!petname.trim().is_empty()).then_some(petname);
         spawn_local(async move {
@@ -81,8 +101,12 @@ pub(crate) fn PeopleView(
                     paste.set(String::new());
                     new_name.set(String::new());
                     adding.set(false);
+                    adoption.set(None);
                     reload();
-                    ok(&format!("added {petname}"));
+                    match but {
+                        None => ok(&format!("added {petname}")),
+                        Some(but) => err(format!("added {petname}, but {but}")),
+                    }
                 }
                 Err(e) => err(e),
             }
@@ -110,11 +134,67 @@ pub(crate) fn PeopleView(
                         petname,
                         changes: preview.changes,
                     })),
-                    None => add(payload),
+                    None if preview.adoptable_relays.is_empty() => add(payload, None),
+                    None => adoption.set(Some(PendingAdoption {
+                        payload,
+                        name: preview.name,
+                        offers: preview.adoptable_relays,
+                    })),
                 },
                 Err(e) => err(e),
             }
         });
+    };
+
+    // The confirmed adoption: ask their relays for a mailbox, make the ones
+    // that say yes our home relays, then add the contact — which happens
+    // whatever the relays said.
+    let adopt_and_add = move |_| {
+        let Some(offer) = adoption.get_untracked() else {
+            return;
+        };
+        let my_name = state.get_untracked().and_then(|state| state.name);
+        asking.set(true);
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Ask<'a> {
+                payload: &'a str,
+            }
+            #[derive(Serialize)]
+            struct Profile<'a> {
+                name: &'a str,
+                relays: &'a [String],
+            }
+            let ask = Ask {
+                payload: &offer.payload,
+            };
+            let answers = invoke::invoke::<MailboxAnswers>("request_mailboxes", &ask).await;
+            let mut problems = match answers {
+                Ok(answers) => {
+                    let mut problems = answers.declined;
+                    if let (Some(name), false) = (&my_name, answers.granted.is_empty()) {
+                        let profile = Profile {
+                            name,
+                            relays: &answers.granted,
+                        };
+                        if let Err(e) = invoke::invoke::<QrPayload>("set_profile", &profile).await {
+                            problems.push(e);
+                        }
+                    }
+                    problems
+                }
+                Err(e) => vec![e],
+            };
+            asking.set(false);
+            problems.dedup();
+            let but = (!problems.is_empty()).then(|| problems.join("; "));
+            add(offer.payload, but);
+        });
+    };
+    let add_without_adopting = move |_| {
+        if let Some(offer) = adoption.get_untracked() {
+            add(offer.payload, None);
+        }
     };
 
     let confirm_update = move |_| {
@@ -300,6 +380,35 @@ pub(crate) fn PeopleView(
                             {format!("update {}", update.petname)}
                         </button>
                         <button class="secondary" on:click=move |_| pending.set(None)>
+                            "cancel"
+                        </button>
+                    }
+                        .into_any()
+                } else if let Some(offer) = adoption.get() {
+                    // The adopt card (S9): no relay of our own yet, and
+                    // this person's code names theirs.
+                    let who = offer.name.clone().unwrap_or_else(|| "this person".into());
+                    view! {
+                        <h3>{format!("add {who}")}</h3>
+                        <div>
+                            "you have no relay yet, so nobody can leave you a message. "
+                            {format!("{who} uses:")}
+                        </div>
+                        {offer
+                            .offers
+                            .iter()
+                            .map(|relay| view! { <div class="dim">{relay.label.clone()}</div> })
+                            .collect::<Vec<_>>()}
+                        <div class="dim">
+                            "whoever runs a relay decides who gets a mailbox there."
+                        </div>
+                        <button on:click=adopt_and_add disabled=move || asking.get()>
+                            {move || if asking.get() { "asking…" } else { "add, and use their relay" }}
+                        </button>
+                        <button class="secondary" on:click=add_without_adopting>
+                            "just add"
+                        </button>
+                        <button class="secondary" on:click=move |_| adoption.set(None)>
                             "cancel"
                         </button>
                     }

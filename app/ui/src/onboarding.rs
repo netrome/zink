@@ -1,18 +1,43 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
-use zink_app_dto::{QrPayload, RELAY_QR_PREFIX};
+use zink_app_dto::{
+    AddPreview, MailboxAnswers, QrPayload, RELAY_QR_PREFIX, RelayOffer, is_contact_code,
+};
 
 use crate::{NoArgs, image, invoke};
 
 /// First-run onboarding (U7): a calm name → relay → your-code sequence, one
 /// question per step and no tab bar, replacing the drop-into-the-full-Me-screen
 /// first run. Reuses the profile / relay / avatar plumbing.
+///
+/// The relay step also takes a **friend's code** (project 11 S9): a newcomer
+/// rarely has a relay of their own, but the friend who invited them does,
+/// and the friend's code names it. Using it is offered, never assumed, and
+/// the friend becomes the first contact either way.
 #[derive(Clone, Copy, PartialEq)]
 enum OnboardStep {
     Identity,
     Relay,
     Code,
+}
+
+/// A friend's code given during setup.
+#[derive(Clone)]
+struct Friend {
+    payload: String,
+    /// What they call themselves, if the code says.
+    name: Option<String>,
+    /// Their relays, offered as ours.
+    offers: Vec<RelayOffer>,
+    /// Whether the offer has been taken or turned down.
+    answered: bool,
+}
+
+impl Friend {
+    fn label(&self) -> String {
+        self.name.clone().unwrap_or_else(|| "your friend".into())
+    }
 }
 
 #[component]
@@ -30,6 +55,11 @@ pub(crate) fn OnboardingView(
     let new_relay = RwSignal::new(String::new());
     let avatar_preview = RwSignal::new(None::<String>);
     let qr = RwSignal::new(None::<QrPayload>);
+    let friend = RwSignal::new(None::<Friend>);
+    // True while the friend's relays are being asked for a mailbox.
+    let asking = RwSignal::new(false);
+    // The name the friend was added under, for the last step.
+    let added = RwSignal::new(None::<String>);
 
     // Optional avatar (D1d): stored + claimed now; it pushes once a relay
     // exists (the app-startup re-push covers the gap).
@@ -73,8 +103,76 @@ pub(crate) fn OnboardingView(
             }
         });
     };
-    let add_relay = move |_| {
-        stage_relay(&new_relay.get_untracked());
+    // A friend's code: look at it (nothing is stored yet — there is no
+    // profile to store against) and put its relays on offer.
+    let take_friend = move |payload: String| {
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args<'a> {
+                payload: &'a str,
+            }
+            let args = Args { payload: &payload };
+            match invoke::invoke::<AddPreview>("preview_contact", &args).await {
+                Ok(preview) => friend.set(Some(Friend {
+                    payload,
+                    name: preview.name,
+                    answered: preview.adoptable_relays.is_empty(),
+                    offers: preview.adoptable_relays,
+                })),
+                Err(e) => err(e),
+            }
+        });
+    };
+    // The confirmed adoption: ask their relays for a mailbox, and stage the
+    // ones that say yes. A relay that refuses is named; the friend is
+    // added at the end regardless.
+    let use_their_relays = move |_| {
+        let Some(given) = friend.get_untracked() else {
+            return;
+        };
+        asking.set(true);
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args<'a> {
+                payload: &'a str,
+            }
+            let args = Args {
+                payload: &given.payload,
+            };
+            let answers = invoke::invoke::<MailboxAnswers>("request_mailboxes", &args).await;
+            asking.set(false);
+            match answers {
+                Ok(answers) => {
+                    for spec in &answers.granted {
+                        stage_relay(spec);
+                    }
+                    if !answers.declined.is_empty() {
+                        err(answers.declined.join("; "));
+                    }
+                    friend.update(|friend| {
+                        if let Some(friend) = friend {
+                            friend.answered = true;
+                        }
+                    });
+                }
+                Err(e) => err(e),
+            }
+        });
+    };
+    let decline_their_relays = move |_| {
+        friend.update(|friend| {
+            if let Some(friend) = friend {
+                friend.answered = true;
+            }
+        });
+    };
+    let add_code = move |_| {
+        let code = new_relay.get_untracked();
+        if is_contact_code(&code) {
+            take_friend(code);
+        } else {
+            stage_relay(&code);
+        }
         new_relay.set(String::new());
     };
     let remove_relay = move |value: String| {
@@ -118,14 +216,11 @@ pub(crate) fn OnboardingView(
             let result = invoke::invoke::<Scanned>("plugin:barcode-scanner|scan", &args).await;
             scanning.set(false);
             match result {
-                // Only a relay code makes sense mid-setup; a person's code
-                // gets a friendly redirect instead of a confusing add.
                 Ok(scanned) if scanned.content.trim().starts_with(RELAY_QR_PREFIX) => {
                     stage_relay(&scanned.content);
                 }
-                Ok(_) => err(
-                    "that's a person's code — finish setup first, then add them from People".into(),
-                ),
+                Ok(scanned) if is_contact_code(&scanned.content) => take_friend(scanned.content),
+                Ok(_) => err("that's not a zink code".into()),
                 Err(e) => crate::scan_failed(err, e),
             }
         });
@@ -150,6 +245,7 @@ pub(crate) fn OnboardingView(
             return err("add at least one relay so friends can reach you".into());
         }
         let device_label = device_label.get_untracked();
+        let friend = friend.get_untracked();
         spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
@@ -164,6 +260,21 @@ pub(crate) fn OnboardingView(
             };
             match invoke::invoke::<QrPayload>("set_profile", &args).await {
                 Ok(payload) => {
+                    // The friend whose code started this is the first
+                    // contact, whatever became of their relay.
+                    if let Some(friend) = friend {
+                        #[derive(Serialize)]
+                        struct Add<'a> {
+                            payload: &'a str,
+                        }
+                        let add = Add {
+                            payload: &friend.payload,
+                        };
+                        match invoke::invoke::<String>("add_contact", &add).await {
+                            Ok(petname) => added.set(Some(petname)),
+                            Err(e) => err(e),
+                        }
+                    }
                     reload();
                     qr.set(Some(payload));
                     step.set(OnboardStep::Code);
@@ -217,8 +328,51 @@ pub(crate) fn OnboardingView(
                         <h3>"your relay"</h3>
                         <div class="dim">
                             "a relay holds your messages when you're offline. add one you run, \
-                             or paste one a friend shared."
+                             or scan or paste a friend's zink code to start on theirs."
                         </div>
+                        {move || {
+                            friend
+                                .get()
+                                .map(|given| {
+                                    let who = given.label();
+                                    if given.answered {
+                                        return view! {
+                                            <div class="dim">
+                                                {format!("{who} will be in your people when you finish")}
+                                            </div>
+                                        }
+                                            .into_any();
+                                    }
+                                    view! {
+                                        <div class="panel">
+                                            <div>{format!("start on {who}'s relay?")}</div>
+                                            {given
+                                                .offers
+                                                .iter()
+                                                .map(|offer| {
+                                                    view! { <div class="dim">{offer.label.clone()}</div> }
+                                                })
+                                                .collect::<Vec<_>>()}
+                                            <div class="dim">
+                                                "it will hold your messages too. whoever runs it \
+                                                 decides who gets a mailbox there."
+                                            </div>
+                                            <button
+                                                on:click=use_their_relays
+                                                disabled=move || asking.get()
+                                            >
+                                                {move || {
+                                                    if asking.get() { "asking…" } else { "use their relay" }
+                                                }}
+                                            </button>
+                                            <button class="secondary" on:click=decline_their_relays>
+                                                "no thanks"
+                                            </button>
+                                        </div>
+                                    }
+                                        .into_any()
+                                })
+                        }}
                         {move || {
                             relays
                                 .get()
@@ -239,14 +393,14 @@ pub(crate) fn OnboardingView(
                                 })
                                 .collect::<Vec<_>>()
                         }}
-                        <button on:click=scan>"scan a relay QR"</button>
+                        <button on:click=scan>"scan a code"</button>
                         <input
-                            placeholder="…or paste a relay code"
+                            placeholder="…or paste a relay code or a friend's code"
                             prop:value=move || new_relay.get()
                             on:input=move |ev| new_relay.set(event_target_value(&ev))
                         />
-                        <button class="secondary" on:click=add_relay>
-                            "add relay"
+                        <button class="secondary" on:click=add_code>
+                            "add"
                         </button>
                         <button on:click=finish>"finish setup"</button>
                         <button
@@ -273,6 +427,15 @@ pub(crate) fn OnboardingView(
                                     }
                                 })
                         }}
+                        {move || {
+                            added
+                                .get()
+                                .map(|name| {
+                                    view! {
+                                        <div class="dim">{format!("{name} is in your people")}</div>
+                                    }
+                                })
+                        }}
                         <button on:click=move |_| on_done()>"start chatting"</button>
                         <div class="dim">"add friends anytime from the People tab"</div>
                     }
@@ -285,7 +448,7 @@ pub(crate) fn OnboardingView(
                     .then(|| {
                         view! {
                             <div class="scan-overlay">
-                                <span>"point the camera at the relay's QR"</span>
+                                <span>"point the camera at a relay's or a friend's QR"</span>
                                 <button class="secondary" on:click=cancel_scan>
                                     "cancel"
                                 </button>

@@ -18,15 +18,23 @@ trap cleanup EXIT
 app/ui/build-web.sh
 cargo build -q -p zink-relay
 
-# Four ports derived from this process, so parallel runs do not collide:
-# mailbox (UDP), relay server, the app's file server, chromedriver.
+# Six ports derived from this process, so parallel runs do not collide:
+# a relay's mailbox (UDP) and relay server, the same for a second relay,
+# the app's file server, chromedriver.
 port=$((21000 + $$ % 10000))
 relay_port=$((port + 1))
 app_port=$((port + 2))
 driver_port=$((port + 3))
+closed_port=$((port + 4))
+closed_relay_port=$((port + 5))
 
 target/debug/zink-relay "$work/relay" --port "$port" --relay-port "$relay_port" \
   >"$work/relay.log" 2>&1 &
+pids="$pids $!"
+# A second relay that gives nobody a mailbox: its allow-list is empty.
+: >"$work/nobody"
+target/debug/zink-relay "$work/closed" --port "$closed_port" --relay-port "$closed_relay_port" \
+  --allow-list "$work/nobody" >"$work/closed.log" 2>&1 &
 pids="$pids $!"
 # A copy of the bundle, as a host would hold it: the run deploys a new
 # version into it, and then takes the host away.
@@ -37,13 +45,19 @@ echo $! >"$work/app-host.pid"
 "${CHROMEDRIVER:-chromedriver}" --port="$driver_port" >"$work/driver.log" 2>&1 &
 pids="$pids $!"
 
-id=
-for _ in $(seq 1 100); do
-  id=$(sed -n 's/^ *endpoint id: //p' "$work/relay.log")
-  [ -n "$id" ] && break
-  sleep 0.1
-done
-[ -n "$id" ] || { echo "relay printed no endpoint id" >&2; cat "$work/relay.log" >&2; exit 1; }
+# The endpoint id a relay printed to its log, once it has.
+endpoint_id() {
+  for _ in $(seq 1 100); do
+    found=$(sed -n 's/^ *endpoint id: //p' "$1")
+    [ -n "$found" ] && { echo "$found"; return; }
+    sleep 0.1
+  done
+  echo "relay printed no endpoint id" >&2
+  cat "$1" >&2
+  exit 1
+}
+id=$(endpoint_id "$work/relay.log")
+closed_id=$(endpoint_id "$work/closed.log")
 for _ in $(seq 1 100); do
   python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$driver_port/status', timeout=1)" \
     2>/dev/null && break
@@ -52,4 +66,5 @@ done
 
 # A dead mailbox socket: a browser has no UDP, so the relay URL is the route.
 python3 web/e2e/chat.py "http://127.0.0.1:$driver_port" "http://127.0.0.1:$app_port/" \
-  "$id@203.0.113.9:1#http://127.0.0.1:$relay_port" "$work"
+  "$id@203.0.113.9:1#http://127.0.0.1:$relay_port" "$work" \
+  "$closed_id@203.0.113.9:1#http://127.0.0.1:$closed_relay_port"

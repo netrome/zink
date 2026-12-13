@@ -387,12 +387,41 @@ The work is mostly plumbing:
 
 ### Phase C: in friends' hands
 
-- **S9 · Adopt a contact's relays.** Both shells, in the shared command
-  layer. When a user with no home relay adds a contact, the confirm card
-  offers "use their relay too"; accepting saves those `RelayEntry`s to the
-  profile and registers. A relay that refuses (allow-list) says so and the
-  contact is still added. Onboarding can then start from a friend's code
-  instead of a relay code.
+- **S9 · Adopt a contact's relays.** ✅ 2026-12-13. Both shells, in the
+  shared command layer; no wire change.
+  - [x] `Client::register_at(relays)` asks any relays for a mailbox and
+    answers per relay; `register_at_home_relays` is that, all-or-error,
+    over the home relays. A relay can now be tried before it is saved.
+  - [x] `preview_contact` carries `adoptable_relays` (spec and a readable
+    label each): the record's relays, for a new person, while this device
+    has no home relay. Empty otherwise, so a user with a relay sees no
+    offer.
+  - [x] New command `request_mailboxes(payload)`: registers at the
+    record's relays and returns the specs that granted a mailbox and a
+    line for each that did not (refused, or unreachable from this
+    device). It saves nothing; saving stays `set_profile`'s.
+  - [x] Onboarding's relay step takes a friend's code, scanned or pasted,
+    where it used to turn one away: "start on alice's relay?" with **use
+    their relay** / **no thanks**. Granted relays are staged like typed
+    ones (and removable); the friend is added as the first contact at
+    finish whatever the relays said, and the last step says so.
+  - [x] People: adding a new person with no home relay shows the same
+    offer as a card (**add, and use their relay** / **just add**). A
+    refusal is reported with the add, and the contact is added.
+  - [x] The status line now shows during onboarding. It was rendered only
+    in the app shell, so setup's own errors ("choose a name first") were
+    never seen.
+  - [x] Tests: per-relay outcomes with one relay refusing (client); the
+    offer made to a device with no relay (command layer). End to end, a
+    second relay with an empty allow-list: bob sets up by scanning
+    alice's code, is let in by one relay and told the other refused,
+    keeps only the first, and has alice as a contact; alice, who has
+    relays, adds bob with no offer shown.
+
+  Not covered by a run: the People card (it needs a user with a name and
+  no relay, which only removing every relay on the Me screen produces).
+  Noticed, not changed: a relay typed in by hand is still saved without
+  being asked first, so a refusal there surfaces only later, on receive.
 - **S10 · Invite link.** The web shell reads a `#ZINK:…` fragment at
   start, clears it from the address bar, and feeds it to the same
   add-contact flow as a scan: a new user goes name → confirm inviter (and

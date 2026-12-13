@@ -7,8 +7,9 @@
 use tauri::{AppHandle, Emitter, Manager, State};
 use zink_app_commands::{Commands, Emit, Locate, Notify};
 use zink_app_dto::{
-    AddPreview, AppState, Conversation, ConversationMembers, Inbox, Message, OutgoingImage,
-    PersonPage, QrPayload, RecordPreview, SiblingOffer, SubjectAsk, UnknownMember, WhoIsReport,
+    AddPreview, AppState, Conversation, ConversationMembers, Inbox, MailboxAnswers, Message,
+    OutgoingImage, PersonPage, QrPayload, RecordPreview, SiblingOffer, SubjectAsk, UnknownMember,
+    WhoIsReport,
 };
 
 /// The command layer as this shell runs it — managed Tauri state, created
@@ -149,6 +150,14 @@ async fn preview_contact(
     payload: String,
 ) -> Result<AddPreview, String> {
     commands.preview_contact(payload).await
+}
+
+#[tauri::command]
+async fn request_mailboxes(
+    commands: State<'_, Shared>,
+    payload: String,
+) -> Result<MailboxAnswers, String> {
+    commands.request_mailboxes(payload).await
 }
 
 #[tauri::command]
@@ -449,6 +458,7 @@ pub fn run() {
             set_profile,
             add_contact,
             preview_contact,
+            request_mailboxes,
             update_contact,
             rename_contact,
             set_relay_override,

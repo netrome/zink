@@ -1,8 +1,10 @@
 """The web shell, end to end: two browsers (separate profiles, so separate
-keys and stores) set up a profile on one relay, add each other, and exchange
-a message each way without a reload. Bob adds alice by pointing his camera
-at her code: Chromium plays a video file as the camera, and the file is a
-picture of the code alice's own page drew.
+keys and stores), each other's contact, exchange a message each way without
+a reload. Alice sets up on two relays, one of which gives nobody else a
+mailbox. Bob knows no relay: he sets up by pointing his camera at alice's
+code (Chromium plays a video file as the camera, and the file is a picture
+of the code alice's own page drew) and taking the offer to use her relays —
+one lets him in, one refuses, and she is his first contact.
 
 Then the app as an installed thing: its service worker holds a copy of it,
 shows its notifications, picks up a new deploy on the launch after it has
@@ -12,7 +14,7 @@ to run. Driven over WebDriver; run by web/e2e/run.sh.
 <work-dir> holds `app/`, the directory the app is served from, and
 `app-host.pid`, the server's process id.
 
-usage: chat.py <chromedriver-url> <app-url> <relay-spec> <work-dir>
+usage: chat.py <chromedriver-url> <app-url> <relay-spec> <work-dir> <closed-relay-spec>
 """
 
 import base64
@@ -25,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-DRIVER, APP, RELAY, WORK = sys.argv[1:5]
+DRIVER, APP, RELAY, WORK, CLOSED_RELAY = sys.argv[1:6]
 
 # A camera that needs no hardware and asks no permission. Without a file it
 # shows Chromium's test pattern, which holds no code.
@@ -171,14 +173,23 @@ class Browser:
             video.write(f"YUV4MPEG2 W{width} H{height} F10:1 Ip A1:1 C420jpeg\n".encode())
             video.write(frame * 10)
 
-    def set_up(self, name, film_code_to=None):
-        """First run: name, relay, done. Returns this device's `ZINK:` code."""
+    def set_up(self, name, relays=(), film_code_to=None, scan_friend=None):
+        """First run: name, relays, done. The relays are `relays`, or those
+        of the friend whose code the camera shows, as far as they will have
+        us. Returns this device's `ZINK:` code."""
         self.wait_for("continue")
         self.fill("your name", name)
         self.click("continue")
         self.wait_for("your relay")
-        self.fill("paste a relay code", RELAY)
-        self.click("add relay")
+        for relay in relays:
+            self.fill("paste a relay code", relay)
+            self.click("add")
+        if scan_friend:
+            self.click("scan a code")
+            self.wait_for(f"start on {scan_friend}'s relay?")
+            self.camera_must_be_off()
+            self.click("use their relay")
+            self.wait_for(f"{scan_friend} will be in your people")
         self.click("finish setup")
         self.wait_for("you're all set")
         self.wait_for("ZINK:")
@@ -188,6 +199,8 @@ class Browser:
         )
         if film_code_to:
             self.film_code(film_code_to)
+        if scan_friend:
+            return code
         self.click("start chatting")
         self.wait_for("+ new chat")
         return code
@@ -199,14 +212,6 @@ class Browser:
         self.fill("paste their code", code)
         self.click("add from pasted text")
         self.wait_for("added " + name)
-
-    def scan_contact(self, name):
-        self.click("People")
-        self.wait_for("+ add contact")
-        self.click("+ add contact")
-        self.click("scan QR")
-        self.wait_for("added " + name)
-        self.camera_must_be_off()
 
     def camera_must_be_off(self):
         self.wait_until(
@@ -226,18 +231,30 @@ class Browser:
         webdriver("DELETE", f"/session/{self.session}")
 
 
-# Given: alice, set up on the relay, and a camera's view of her code
+# Given: alice, set up on two relays, and a camera's view of her code
 alice = Browser("alice")
 alice_on_camera = os.path.join(WORK, "alice.y4m")
-alice.set_up("alice", film_code_to=alice_on_camera)
+alice.set_up("alice", relays=[RELAY, CLOSED_RELAY], film_code_to=alice_on_camera)
 
-# When: bob, set up too, scans it
+# When: bob, who knows no relay, sets up from her code
 bob = Browser("bob", camera_shows=alice_on_camera)
-bob_code = bob.set_up("bob")
-bob.scan_contact("alice")
+bob_code = bob.set_up("bob", scan_friend="alice")
 
-# Then: she is his contact, and the camera is off again
-print("ok: a contact added by scanning their code")
+# Then: he is on the relay that would have him and told about the other,
+# and she is his contact
+closed_url = CLOSED_RELAY.split("#")[1]
+bob.wait_for("alice is in your people")
+bob.click("start chatting")
+bob.wait_for("+ new chat")
+if f"{closed_url} refused" not in bob.text():
+    bob.fail("was not told that a relay refused him")
+bob.click("Me")
+bob.wait_for(RELAY)
+if CLOSED_RELAY in bob.text():
+    bob.fail("kept a relay that refused him")
+bob.click("People")
+bob.wait_for("alice")
+print("ok: set up from a friend's code, on the relay that would have him")
 
 # And: a scan that sees no code runs until it is cancelled, quietly
 alice.click("People")

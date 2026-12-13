@@ -148,35 +148,39 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// Ensure a mailbox exists on every home relay. Called when publishing
     /// a record: anyone who scans it must be able to deposit immediately —
     /// a record that names a relay where you have no mailbox is a lie.
+    ///
+    /// **All-or-error**, for that reason: any relay's failure is reported,
+    /// though every reachable relay still gets its mailbox (see
+    /// `register_at`).
     pub async fn register_at_home_relays(&self) -> Result<(), Error> {
-        // Concurrent (De6d), but still **all-or-error**: publishing a record
-        // that names a relay where we have no mailbox is a lie, so any
-        // failure is reported. What changed is the price of learning that —
-        // one deadline for n relays instead of n, and every reachable relay
-        // gets its mailbox even when a sibling is down (serially, a dead
-        // *first* relay meant the later ones were never even tried).
-        let registrations =
-            self.state
-                .home_relay_entries()
-                .await
-                .into_iter()
-                .map(|relay| async move {
-                    let connection = net::connect(
-                        &self.transport,
-                        &relay,
-                        zink_protocol::MAILBOX_ALPN,
-                        self.config.connect_timeout,
-                        &self.clock,
-                    )
-                    .await?;
-                    net::register(&connection, &relay).await?;
-                    Ok(())
-                });
-        n0_future::join_all(registrations)
+        let home = self.state.home_relay_entries().await;
+        self.register_at(&home)
             .await
             .into_iter()
             .collect::<Result<Vec<()>, Error>>()?;
         Ok(())
+    }
+
+    /// Ask each of `relays` for a mailbox: one outcome per relay, in the
+    /// order given. The relays need not be home relays — this is also how
+    /// a relay is tried *before* it becomes one (a relay may refuse:
+    /// `Error::MailboxRefused`). Saves nothing.
+    ///
+    /// Concurrent (De6d): one deadline for n relays instead of n, and a
+    /// dead relay does not keep the others from being asked.
+    pub async fn register_at(&self, relays: &[RelayEntry]) -> Vec<Result<(), Error>> {
+        let registrations = relays.iter().map(|relay| async move {
+            let connection = net::connect(
+                &self.transport,
+                relay,
+                zink_protocol::MAILBOX_ALPN,
+                self.config.connect_timeout,
+                &self.clock,
+            )
+            .await?;
+            net::register(&connection, relay).await
+        });
+        n0_future::join_all(registrations).await
     }
 
     /// Set this device's avatar (D1d, who-is-this.md §8): encrypt once
@@ -554,9 +558,54 @@ pub(crate) async fn build_own_record<S: Store>(
 #[allow(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::client::test_kit::{LoopClient, befriend, loop_client};
+    use crate::client::ClientConfig;
+    use crate::client::test_kit::{
+        LoopClient, befriend, loop_client, mailbox_only, mailbox_spec, refused_frame,
+        registered_frame, test_device,
+    };
     use crate::hex;
-    use crate::ports::transport::Loopback;
+    use crate::ports::clock::{TestClock, TestWallClock};
+    use crate::ports::store::TestStore;
+    use crate::ports::transport::{Loopback, TestTransport};
+
+    const T0: u64 = 1_700_000_000_000;
+
+    #[tokio::test]
+    async fn register_at__should_report_each_relay_on_its_own() {
+        // Given
+        let open = DeviceKey::from_seed([71; 32]).public();
+        let closed = DeviceKey::from_seed([72; 32]).public();
+        let net = TestTransport::new();
+        let client = Client::with_transport(
+            test_device(),
+            TestStore::new(),
+            ClientConfig::default(),
+            TestClock::new(),
+            TestWallClock::new(T0),
+            net.clone(),
+        )
+        .await;
+        net.dial.connect(&closed).reply(refused_frame());
+        net.dial.connect(&open).reply(registered_frame());
+        let relays = [
+            mailbox_only(&mailbox_spec(&closed)),
+            mailbox_only(&mailbox_spec(&open)),
+        ]
+        .concat();
+
+        // When
+        let outcomes = client.register_at(&relays).await;
+
+        // Then
+        assert!(
+            matches!(
+                &outcomes[..],
+                [Err(Error::MailboxRefused(relay)), Ok(())] if *relay == mailbox_spec(&closed)
+            ),
+            "{outcomes:?}"
+        );
+        assert!(client.home_relays().await.is_empty());
+    }
 
     #[tokio::test]
     async fn set_profile__should_bump_the_name_attestation_revision_on_rename_only() {
