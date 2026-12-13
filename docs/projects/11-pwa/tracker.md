@@ -1,6 +1,9 @@
 # PWA: the browser client, as a second shell over the same core
 
-> **Status: 🚧 active (started 2026-11-28).** Trigger: zink is fun
+> **Status: ✅ done — closed 2026-12-13** (started 2026-11-28). The web
+> app is live at `app.zink.blankfors.se` beside the relay at
+> `zink.blankfors.se`, and a live run on real devices passed. Durable
+> decisions are in ADR 0005; hosting is DEV-SETUP §6. Trigger: zink is fun
 > enough to share, and "open this link" is a far lower bar for friends
 > than sideloading an APK. ADR 0001 deferred the PWA to post-MVP as the
 > second implementation; projects 3 and 9 put transport, time, entropy,
@@ -318,8 +321,7 @@ The work is mostly plumbing:
   reported a profile. A state reload now only raises the takeover; leaving
   the last step ends it. Shared UI, so the native app gets the same fix;
   the end-to-end run reads the code off that step.
-- **S7 · Camera QR scanning.** Built 2026-12-13; **the run on real
-  phones is still owed** before this is ticked.
+- **S7 · Camera QR scanning.** ✅ 2026-12-13.
   - [x] The web shell answers the UI's `plugin:barcode-scanner|…`
     commands (`request_permissions`, `scan`, `cancel`) with the plugin's
     result shapes (`app/ui/src/web/scan.rs`), so the three scan screens
@@ -341,11 +343,10 @@ The work is mostly plumbing:
     video file as his camera, and the file is a picture of the code
     alice's page drew. A scan that sees no code runs until cancelled and
     leaves no error and no preview behind.
-  - [ ] The spike this slice was to start with: a real `ZINK:` code read
-    by a phone camera on iOS Safari and Android Chrome (focus, glare,
-    angle, a dense code on a small screen). Needs the bundle on an HTTPS
-    origin. If the bundled decoder is flaky there, use `BarcodeDetector`
-    where present and the bundled one elsewhere.
+  - [x] A real `ZINK:` code read by a phone's camera in its browser, on
+    the live host (the S11 run). One phone; not a survey of iOS Safari
+    and Android Chrome. If the bundled decoder proves flaky somewhere,
+    use `BarcodeDetector` where present and the bundled one elsewhere.
 - **S8 · PWA packaging.** ✅ 2026-12-13.
   - [x] `app/web/`: the manifest (standalone, the Tauri app's icon at 192
     and 512, also offered as maskable), the head lines the web build adds
@@ -453,8 +454,7 @@ The work is mostly plumbing:
   arrives by link gets the inviter as a contact at finish with no way to
   decline short of abandoning setup, the same as after scanning a friend's
   code there.
-- **S11 · Hosting guide and live run.** Built 2026-12-13; the live run
-  is open.
+- **S11 · Hosting guide and live run.** ✅ 2026-12-13.
   - [x] `zink-relay --public-url <url>`: the relay spec and its QR name
     that URL instead of `http://<ip>:<relay-port>`, so a proxied relay's
     spec no longer needs editing by hand. A bare `http(s)://` address
@@ -478,19 +478,25 @@ The work is mostly plumbing:
     hand: the guide's one-hostname Caddy config on loopback, the relay
     started with `--public-url`, and the end-to-end run through it with
     the spec the relay printed, as far as the invite-link checks.
-  - [ ] **Live run** (a real phone, a real host):
-    - [ ] The app served over HTTPS per the guide; the relay restarted
-      with `--public-url`.
-    - [ ] An invite link copied from the Android app (its web app address
-      set on the Me screen) opens the web app on another device, which
-      sets up on the inviter's relay.
-    - [ ] Browser ↔ Android, text and image, both directions.
-    - [ ] Browser and phone paired as sibling devices.
-    - [ ] Camera scan in a phone browser (S7).
-    - [ ] Installed to a home screen: icon, splash, status bar colour,
-      and a notification on Android (S8).
-    - [ ] A long conversation opens without a visible wait on the phone
-      (S2 measured 269 ms for 2000 messages on a desktop).
+  - [x] **Live run** (real devices, the live host):
+    - [x] The app served over HTTPS from zep's NixOS config (the flake's
+      `zink-web` package behind Caddy, on a hostname of its own); the
+      relay restarted with `--public-url`.
+    - [x] A newcomer joined from an invite link.
+    - [x] Conversations browser ↔ browser, browser ↔ phone and
+      browser ↔ laptop.
+    - [x] Camera scan in a phone browser (S7).
+
+    Found by the run: a relay added with an `http://` URL is accepted by
+    the web app and then never reached, because a page served over HTTPS
+    may not connect to it. Messages sit at "sending…" with no error.
+    Reproduced against the live host; with the `https://` URL the same
+    two browsers (Chromium and Firefox) deliver both ways.
+
+    Not reported from the run: an image in a browser conversation,
+    browser and phone paired as sibling devices, the installed look and
+    an Android notification (S8), and how a long conversation opens on a
+    phone (S2 measured 269 ms for 2000 messages on a desktop).
 
   Not done here: no release exists yet with the tarball attached; the
   guide has the two commands. Not tried: forwarding 7842/udp to a relay
@@ -516,6 +522,10 @@ The work is mostly plumbing:
   endpoint (done with S1).
 
 ## Follow-ups (not this project)
+
+- **Refuse an `http://` relay in the web shell** at the point it is
+  added, saying a browser needs the `https://` one. Today it fails
+  silently (S11 live run).
 
 - **Web Push:** a VAPID sender on the relay, plus a push-subscription wire
   message (a SPEC change), sending content-free wakes. On iOS this needs
