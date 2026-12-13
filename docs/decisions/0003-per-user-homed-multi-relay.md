@@ -20,7 +20,10 @@ central chokepoint the whole design rejects.
 
 - Run the **iroh relay server inside the `zink-relay` binary** (one service =
   iroh relaying + mailbox + blobs; `tls: None`, so no domain/cert for native
-  clients).
+  clients). *(2026-11-28: still true of the binary. A relay that browser
+  clients should reach needs its relay URL to be `https://`, which the
+  operator's reverse proxy provides — ADR 0005. Trust still rests on endpoint
+  keys, never on that certificate.)*
 - Clients **home to their *own* relays** via `RelayMode::Custom` — still
   **multi-relay**, **never a single shared relay**.
 - Dial a peer **by key** through their `RelayUrl`; iroh **hole-punches** to a

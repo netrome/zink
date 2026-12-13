@@ -1,0 +1,51 @@
+#!/bin/sh
+# The web shell, end to end, in headless Chromium: builds the web bundle,
+# starts a real zink-relay and a static file server on loopback, and runs
+# web/e2e/chat.py against them. Needs the dev shell plus python3 (the
+# WebDriver client and the file server). Exits non-zero on any failure.
+set -eu
+cd "$(dirname "$0")/../.."
+
+work=$(mktemp -d)
+pids=
+cleanup() {
+  # shellcheck disable=SC2086
+  [ -n "$pids" ] && kill $pids 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+app/ui/build-web.sh
+cargo build -q -p zink-relay
+
+# Four ports derived from this process, so parallel runs do not collide:
+# mailbox (UDP), relay server, the app's file server, chromedriver.
+port=$((21000 + $$ % 10000))
+relay_port=$((port + 1))
+app_port=$((port + 2))
+driver_port=$((port + 3))
+
+target/debug/zink-relay "$work/relay" --port "$port" --relay-port "$relay_port" \
+  >"$work/relay.log" 2>&1 &
+pids="$pids $!"
+(cd app/dist-web && exec python3 -m http.server "$app_port" --bind 127.0.0.1 >/dev/null 2>&1) &
+pids="$pids $!"
+"${CHROMEDRIVER:-chromedriver}" --port="$driver_port" >"$work/driver.log" 2>&1 &
+pids="$pids $!"
+
+id=
+for _ in $(seq 1 100); do
+  id=$(sed -n 's/^ *endpoint id: //p' "$work/relay.log")
+  [ -n "$id" ] && break
+  sleep 0.1
+done
+[ -n "$id" ] || { echo "relay printed no endpoint id" >&2; cat "$work/relay.log" >&2; exit 1; }
+for _ in $(seq 1 100); do
+  python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$driver_port/status', timeout=1)" \
+    2>/dev/null && break
+  sleep 0.1
+done
+
+# A dead mailbox socket: a browser has no UDP, so the relay URL is the route.
+python3 web/e2e/chat.py "http://127.0.0.1:$driver_port" "http://127.0.0.1:$app_port/" \
+  "$id@203.0.113.9:1#http://127.0.0.1:$relay_port"

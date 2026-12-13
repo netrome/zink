@@ -7651,6 +7651,8 @@ dependencies = [
  "data-encoding",
  "n0-future",
  "qrcode",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "zink-app-dto",

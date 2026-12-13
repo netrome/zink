@@ -12,6 +12,8 @@ mod onboarding;
 mod people;
 mod person;
 mod picker;
+#[cfg(feature = "web")]
+mod web;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -27,10 +29,37 @@ use people::PeopleView;
 use person::PersonView;
 use zink_app_dto::{AppState, Inbox, Key, Message};
 
+#[cfg(not(feature = "web"))]
 #[wasm_bindgen(start)]
 pub fn start() {
     leptos::mount::mount_to_body(App);
 }
+
+/// In a browser the app first has to be the only instance in its origin:
+/// the lock is taken before anything opens a client or creates a key.
+#[cfg(feature = "web")]
+#[wasm_bindgen(start)]
+pub fn start() {
+    // Not leptos' `spawn_local`: its executor exists only once something
+    // is mounted, which is what this is deciding.
+    wasm_bindgen_futures::spawn_local(async {
+        if web::hold_instance_lock().await {
+            leptos::mount::mount_to_body(App);
+        } else {
+            leptos::mount::mount_to_body(web::OpenElsewhere);
+        }
+    });
+}
+
+/// The browser-only notices (evictable storage, notification permission);
+/// nothing in the native app, which has neither limit.
+#[cfg(feature = "web")]
+fn browser_setup() -> impl IntoView {
+    view! { <web::BrowserSetup /> }
+}
+
+#[cfg(not(feature = "web"))]
+fn browser_setup() -> impl IntoView {}
 
 /// Which screen is showing. `Chat` carries its label so the header doesn't
 /// need a lookup; `Draft` is a chat with no genesis yet (project 6 S1) —

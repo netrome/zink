@@ -1124,6 +1124,91 @@ impl<E: Edge> Commands<E> {
     }
 }
 
+/// Commands by name, for a shell with no IPC of its own (the web shell
+/// calls these in-process): arguments arrive as one JSON object keyed by
+/// parameter name, the result leaves as JSON — the same shapes Tauri's IPC
+/// carries, so a UI cannot tell the two apart.
+impl<E: Edge> Commands<E> {
+    pub async fn dispatch(
+        &self,
+        command: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        /// One named argument. Absent reads as `null`, so an `Option`
+        /// parameter may be left out, as over Tauri's IPC.
+        fn arg<T: serde::de::DeserializeOwned>(
+            command: &str,
+            args: &serde_json::Value,
+            name: &str,
+        ) -> Result<T, String> {
+            let value = args.get(name).cloned().unwrap_or(serde_json::Value::Null);
+            serde_json::from_value(value)
+                .map_err(|e| format!("invalid args `{name}` for command `{command}`: {e}"))
+        }
+        macro_rules! route {
+            ($($name:ident($($param:ident),*)),* $(,)?) => {
+                match command {
+                    $(
+                        stringify!($name) => {
+                            let result = self
+                                .$name($(arg(command, &args, stringify!($param))?),*)
+                                .await?;
+                            serde_json::to_value(result).map_err(|e| e.to_string())
+                        }
+                    )*
+                    unknown => Err(format!("unknown command `{unknown}`")),
+                }
+            };
+        }
+        route!(
+            app_state(),
+            vouch(petname),
+            unvouch(petname),
+            repudiate_key(key),
+            unrecognize_device(key),
+            inspect_record(payload),
+            recognize_device(payload),
+            introduce_devices(conversation),
+            set_profile(name, relays, device_label),
+            add_contact(payload, petname),
+            preview_contact(payload),
+            update_contact(payload),
+            rename_contact(current, new),
+            set_local_avatar(key, image),
+            clear_local_avatar(key),
+            share_avatar(key),
+            unshare_avatar(key),
+            friend_avatar(subject, friend),
+            person_page(id),
+            key_page(key),
+            page_refresh(keys),
+            ask_friend(keys, friend),
+            rename_person(id, new),
+            merge_persons(into, from),
+            split_person(member),
+            set_relay_override(petname, relays),
+            conversations(),
+            conversation_members(conversation),
+            name_conversation(conversation, name),
+            person_conversations(id),
+            conversations_with(to),
+            messages(conversation),
+            fetch_blob(conversation, message, hash),
+            send_message(conversation, to, add, text, image),
+            set_avatar(image),
+            avatar(subject),
+            unknown_members(conversation),
+            dismiss(subject),
+            who_is(subject),
+            ask_subject(subject),
+            lens_offers(),
+            accept_offer(subject),
+            decline_offer(subject),
+            refresh(),
+        )
+    }
+}
+
 /// Wall time in unix milliseconds — for presentation only ("2 h ago",
 /// "stuck since"). Read through `n0_future`, whose clock exists in a
 /// browser too.
@@ -1722,4 +1807,111 @@ fn qr_payload(record: &ContactRecord) -> Result<QrPayload, String> {
         .min_dimensions(240, 240)
         .build();
     Ok(QrPayload { svg, text })
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    /// A shell with nothing behind it: events and notifications go nowhere,
+    /// the key lives in a per-test temp dir removed on drop.
+    #[derive(Clone)]
+    struct TestEdge(Arc<TempDir>);
+
+    struct TempDir(std::path::PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Emit for TestEdge {
+        fn new_messages(&self, _count: usize) {}
+    }
+
+    impl Notify for TestEdge {
+        fn watching(&self) -> bool {
+            true
+        }
+        fn notify(&self, _title: String, _body: String) {}
+    }
+
+    impl Locate for TestEdge {
+        fn key_location(&self) -> Result<String, String> {
+            Ok(self.0.0.join("device.key").to_string_lossy().into_owned())
+        }
+    }
+
+    fn commands(test: &str) -> Commands<TestEdge> {
+        let dir =
+            std::env::temp_dir().join(format!("zink-app-commands-{}-{test}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        Commands::new(TestEdge(Arc::new(TempDir(dir))))
+    }
+
+    #[tokio::test]
+    async fn dispatch__should_refuse_an_unknown_command() {
+        // Given
+        let commands = commands("unknown");
+
+        // When
+        let result = commands
+            .dispatch("no_such_command", serde_json::json!({}))
+            .await;
+
+        // Then
+        assert_eq!(result, Err("unknown command `no_such_command`".to_string()));
+    }
+
+    #[tokio::test]
+    async fn dispatch__should_name_the_argument_it_could_not_read() {
+        // Given
+        let commands = commands("missing-arg");
+
+        // When: `vouch` needs a `petname`
+        let result = commands.dispatch("vouch", serde_json::json!({})).await;
+
+        // Then
+        let error = result.expect_err("a missing argument is refused");
+        assert!(
+            error.starts_with("invalid args `petname` for command `vouch`"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn dispatch__should_answer_a_command_that_takes_no_arguments() {
+        // Given
+        let commands = commands("no-args");
+
+        // When
+        let result = commands.dispatch("app_state", serde_json::json!({})).await;
+
+        // Then: the DTO the UI deserializes — a fresh install with a key
+        // and no profile yet
+        let state: AppState =
+            serde_json::from_value(result.expect("app_state")).expect("an AppState");
+        assert_eq!(state.name, None);
+        assert!(state.relays.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dispatch__should_hand_a_named_argument_to_its_command() {
+        // Given
+        let commands = commands("named-arg");
+
+        // When: `inspect_record` is handed something that is no record
+        let result = commands
+            .dispatch(
+                "inspect_record",
+                serde_json::json!({ "payload": "not a record" }),
+            )
+            .await;
+
+        // Then: the command itself answered — it got the payload
+        let error = result.expect_err("no record to inspect");
+        assert!(error.starts_with("record: "), "{error}");
+    }
 }

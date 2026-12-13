@@ -1,0 +1,238 @@
+//! The web shell (project 11 S6): the UI and the command layer in one wasm
+//! module, in a browser tab. Where the Tauri shell answers `invoke` over
+//! IPC from a native process, this one calls the same commands in-process
+//! and supplies the browser's versions of what a shell owes them — events,
+//! notifications, where the key lives — plus what only a browser needs:
+//! one live instance per origin, and asking the browser to keep our data.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use js_sys::{Function, Object, Promise, Reflect};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{Notification, NotificationOptions, NotificationPermission};
+use zink_app_commands::{Commands, Emit, Locate, Notify};
+use zink_client::browser_keystore::{self, Persistence};
+
+/// The database the device key lives in; client state is `zink.state`.
+const KEY_DATABASE: &str = "zink";
+
+/// The Web Locks name every instance of the app contends for.
+const INSTANCE_LOCK: &str = "zink-instance";
+
+type Handler = Rc<RefCell<dyn FnMut(JsValue)>>;
+
+thread_local! {
+    /// The command layer, for the page's lifetime. Thread-local because a
+    /// tab is one thread and the client inside holds its endpoint.
+    static COMMANDS: Rc<Commands<WebEdge>> = Rc::new(Commands::new(WebEdge));
+    /// What the UI registered for `new-messages` (`invoke::on_event`).
+    static ON_NEW_MESSAGES: RefCell<Vec<Handler>> = RefCell::default();
+}
+
+/// Run a command by name, in-process. Arguments and result cross as JSON
+/// values, the shapes Tauri's IPC carries.
+pub async fn dispatch(command: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    // The native camera scanner is a Tauri plugin; scanning in a browser
+    // is its own slice. Until then the paste box is the way in.
+    if command.starts_with("plugin:") {
+        return Err("scanning is not available in the browser yet — paste the code instead".into());
+    }
+    let commands = COMMANDS.with(Rc::clone);
+    commands.dispatch(command, args).await
+}
+
+/// Call `handler` whenever stored messages change.
+pub fn on_new_messages(handler: impl FnMut(JsValue) + 'static) {
+    ON_NEW_MESSAGES.with(|handlers| handlers.borrow_mut().push(Rc::new(RefCell::new(handler))));
+}
+
+/// What the shared commands need from a browser tab. Holds nothing: the
+/// commands require an edge that is `Send`, and everything a tab offers is
+/// reached through globals.
+#[derive(Clone)]
+struct WebEdge;
+
+impl Emit for WebEdge {
+    fn new_messages(&self, count: usize) {
+        // Cloned out first: a handler re-renders, and may register more.
+        let handlers: Vec<Handler> = ON_NEW_MESSAGES.with(|handlers| handlers.borrow().clone());
+        for handler in handlers {
+            (handler.borrow_mut())(JsValue::from(count as u32));
+        }
+    }
+}
+
+impl Notify for WebEdge {
+    fn watching(&self) -> bool {
+        web_sys::window()
+            .and_then(|window| window.document())
+            .is_some_and(|document| document.has_focus().unwrap_or(false))
+    }
+
+    fn notify(&self, title: String, body: String) {
+        if Notification::permission() != NotificationPermission::Granted {
+            return;
+        }
+        let options = NotificationOptions::new();
+        options.set_body(&body);
+        // Throws where page-created notifications are not allowed (Android
+        // Chrome wants a service worker's) — best-effort, like the port.
+        let _ = Notification::new_with_options(&title, &options);
+    }
+}
+
+impl Locate for WebEdge {
+    fn key_location(&self) -> Result<String, String> {
+        Ok(KEY_DATABASE.to_string())
+    }
+}
+
+/// Become the one live instance of the app in this origin, for as long as
+/// the page lives. `false`: another tab or window already is — two would
+/// be two endpoints with one key fighting over the home relay, and two
+/// writers on one store, so this one must not open a client.
+///
+/// A browser without the Web Locks API cannot be guarded; it proceeds.
+pub async fn hold_instance_lock() -> bool {
+    let member = |object: &JsValue, name: &str| Reflect::get(object, &JsValue::from_str(name));
+    let Some((locks, request)) = member(&js_sys::global(), "navigator")
+        .and_then(|navigator| member(&navigator, "locks"))
+        .ok()
+        .filter(|locks| !locks.is_undefined())
+        .and_then(|locks| {
+            let request: Function = member(&locks, "request").ok()?.dyn_into().ok()?;
+            Some((locks, request))
+        })
+    else {
+        return true;
+    };
+    let options = Object::new();
+    let _ = Reflect::set(&options, &"ifAvailable".into(), &JsValue::TRUE);
+    let held = Promise::new(&mut |resolve, _reject| {
+        // Called once with the lock, or with null when someone holds it.
+        let granted = Closure::once_into_js(move |lock: JsValue| -> JsValue {
+            let _ = resolve.call1(&JsValue::NULL, &JsValue::from_bool(!lock.is_null()));
+            if lock.is_null() {
+                JsValue::UNDEFINED
+            } else {
+                // The lock is held until this settles — which is never:
+                // the browser releases it when the page goes away.
+                Promise::new(&mut |_, _| {}).into()
+            }
+        });
+        let _ = request.call3(&locks, &INSTANCE_LOCK.into(), &options, &granted);
+    });
+    JsFuture::from(held)
+        .await
+        .ok()
+        .and_then(|held| held.as_bool())
+        .unwrap_or(true)
+}
+
+/// Shown instead of the app when another instance holds the lock.
+#[component]
+pub fn OpenElsewhere() -> impl IntoView {
+    view! {
+        <main>
+            <h3>"zink is open elsewhere"</h3>
+            <p>
+                "zink is already running in another tab or window of this browser. "
+                "Close it there, then reload this page."
+            </p>
+        </main>
+    }
+}
+
+/// What a browser user should know and can do about this browser's two
+/// soft spots: storage it may evict, and notifications it will not show
+/// unasked. Renders nothing when both are settled.
+#[component]
+pub fn BrowserSetup() -> impl IntoView {
+    let storage = RwSignal::new(None::<Persistence>);
+    let asked_storage = RwSignal::new(false);
+    let notifications = RwSignal::new(Notification::permission());
+    spawn_local(async move { storage.set(Some(browser_keystore::persistence().await)) });
+    // Both requests may prompt, so both wait for a click.
+    let keep = move |_| {
+        spawn_local(async move {
+            storage.set(Some(browser_keystore::request_persistence().await));
+            asked_storage.set(true);
+        });
+    };
+    let allow = move |_| {
+        spawn_local(async move {
+            if let Ok(asking) = Notification::request_permission() {
+                let _ = JsFuture::from(asking).await;
+            }
+            notifications.set(Notification::permission());
+        });
+    };
+    view! {
+        {move || match storage.get() {
+            None | Some(Persistence::Granted) => None,
+            Some(_) => {
+                Some(
+                    view! {
+                        <div class="wild">
+                            <p>
+                                "This browser may delete zink's data when it runs low on space — "
+                                "your identity included. Nothing can restore it."
+                            </p>
+                            {move || {
+                                if asked_storage.get() {
+                                    view! {
+                                        <p class="dim">
+                                            "The browser declined to protect it. Installing zink "
+                                            "to your home screen usually changes that; the native "
+                                            "app does not have this limit."
+                                        </p>
+                                    }
+                                        .into_any()
+                                } else {
+                                    view! {
+                                        <button class="secondary" on:click=keep>
+                                            "ask the browser to keep it"
+                                        </button>
+                                    }
+                                        .into_any()
+                                }
+                            }}
+                        </div>
+                    },
+                )
+            }
+        }}
+        {move || match notifications.get() {
+            NotificationPermission::Default => {
+                Some(
+                    view! {
+                        <div class="panel">
+                            <p class="dim">
+                                "Notifications are off. zink can only show them while it is open."
+                            </p>
+                            <button class="secondary" on:click=allow>
+                                "turn on notifications"
+                            </button>
+                        </div>
+                    }
+                        .into_any(),
+                )
+            }
+            NotificationPermission::Denied => {
+                Some(
+                    view! {
+                        <p class="dim">
+                            "Notifications are blocked for this site in the browser's settings."
+                        </p>
+                    }
+                        .into_any(),
+                )
+            }
+            _ => None,
+        }}
+    }
+}

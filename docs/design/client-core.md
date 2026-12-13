@@ -10,8 +10,10 @@ Status: **resolved for MVP.**
 One library implements "being a zink client"; every frontend is a thin edge over it:
 
 ```
-zink-cli (args/printing)  app/src-tauri (Tauri commands)   [post-MVP: PWA via WASM]
-        └───────────────┬───────────────┘
+                          app/src-tauri (Tauri shell)   app/ui `web` (browser shell)
+                                    └──────────┬──────────┘
+zink-cli (args/printing)              app/commands          ← the command layer, shared
+        └───────────────┬──────────────────────┘
                   crates/zink-client        ← keystore, contacts-of-sorts, conversation
                         │                     state, send/recv flows, blob push/fetch
                   crates/zink-protocol      ← pure core (unchanged)

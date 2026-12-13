@@ -77,6 +77,11 @@ starts a `zink-relay` on loopback, and runs `crates/zink-client/tests/browser.rs
 in headless Chromium — the IndexedDB store against the store contract, and two
 wasm clients through the relay. Add `-- --nocapture` to see its timings.
 
+The web app itself: `./app/ui/build-web.sh` builds the static bundle into
+`app/dist-web/`; serve that directory with any static file server.
+`./web/e2e/run.sh` builds it and drives two headless browsers through setup
+and a chat against a local relay (needs `python3` as well).
+
 ## 3. Android (native phone client)
 
 No Android Studio needed — everything installs from the command line into

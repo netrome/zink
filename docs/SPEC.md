@@ -460,18 +460,22 @@ service that both holds its mailbox and keeps it reachable by key — deliberate
 binary, so "which relay do I use" has one answer rather than two, and the two addresses
 cannot drift apart. The mailbox endpoint is itself homed on the embedded relay server, so
 a client can reach the mailbox by key through the `relay_url` as well as at its socket
-address — the only route for a client with no UDP. What the relay still does **not** host is a **Web Push sender**: that
-belongs to the future PWA client's path (browser wake, §5.3). Nor does it serve **HTTPS** —
-the embedded relay server speaks plain HTTP, which native clients accept and browsers
-won't; a browser client needs a domain + cert, post-MVP. **Corrected 2026-07-25:** this
+address — the only route for a client with no UDP. What the relay still does **not** host is a **Web Push sender**: the
+browser client is usable only while open (ADR 0005), and waking it is a follow-up (§5.3).
+Nor does it serve **HTTPS** — the embedded relay server speaks plain HTTP, which native
+clients accept and browsers won't; a relay that browser clients should reach sits behind
+the operator's reverse proxy, with an `https://` relay URL. **Corrected 2026-07-25:** this
 paragraph previously said the shipped relay hosted neither an iroh-relay server nor a Web
 Push sender, which D0b (embedded relay server) and De2 (QAD) superseded for the first half.)*
 
 - **App client (native, Tauri v2):** the MVP client — Android + Linux desktop from
   one codebase. Native iroh: direct QUIC with hole-punching, relays only for
   introduction/fallback/offline. Holds keys, attestations, contacts, crypto, the DAG
-  store, and UI. *(A PWA/WASM client is the planned second implementation, post-MVP:
-  iroh-in-WASM is proven, but it is always relay-routed and needs the Web Push path.)*
+  store, and UI.
+- **App client (browser):** the same client and UI compiled to WASM, as a static
+  bundle any HTTPS host can serve (ADR 0005) — the try-out client. Always
+  relay-routed (a browser has no UDP), usable only while open, with keys and state
+  in evictable browser storage.
 - **Relay / mailbox / rendezvous:** small Rust binary; untrusted for content; minimal
   role — help peers *find and reach* each other (D0b), and retain messages for the ones
   who aren't there. **Anyone can run one**, and they are interchangeable — a user
@@ -534,7 +538,7 @@ custom conversation views — is **client policy/UX**.
 | Decision | Choice | Why |
 |---|---|---|
 | Recovery anchor | **None** | Social recovery only; an anchor adds complexity and fights the philosophy. |
-| Client scope | **Native app first** (Tauri v2: Android + Linux desktop; revised 2026-07-11, was "PWA only") | The browser platform carried the MVP's hardest costs (Web Push, evictable IndexedDB keystore, TLS/VAPID ops) and denies true p2p; native reuses the proven Rust client stack and hole-punches. The PWA becomes the post-MVP second client (iroh-in-WASM already proven). |
+| Client scope | **Native app first** (Tauri v2: Android + Linux desktop; revised 2026-07-11, was "PWA only"), **plus a browser shell over the same client** (2026-11-28, ADR 0005) | The browser platform carried the MVP's hardest costs (Web Push, evictable IndexedDB keystore, TLS/VAPID ops) and denies true p2p; native reuses the proven Rust client stack and hole-punches. The browser client exists to make zink easy to try: the same code as WASM, relay-only, usable while open, with an evictable identity — and it says so. |
 | Wire format | **BORSH** | Deterministic encoding required for content-addressing. |
 | Pairwise channel | **Static sealed-box** | Simple; FS has low value for a history-retaining friends app. |
 | Device history sync | **Peer sync + content-key re-wrap** | No shared family key; device sync = peer sync. |

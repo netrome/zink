@@ -276,14 +276,50 @@ The work is mostly plumbing:
   no tests of its own and this machine has no display, so the regression
   net named in the constraints is a manual run of the desktop or Android
   app.
-- **S6 · Web shell.** The UI's `invoke` maps command names onto the shared
-  functions in-process, with subscriptions via `spawn_local`,
-  notifications via the Notification API while the app is open, and the
-  periodic refresh. The single-instance Web Locks guard lands here, taken
-  before `Client::open_or_create` (S4's key creation relies on it). The
-  shell asks for storage persistence from a user gesture and says so
-  plainly when the answer is not `Granted`. Add a build script producing
-  `app/dist-web/`.
+- **S6 · Web shell.** ✅ 2026-11-28.
+  - [x] The web shell is the UI built with feature `web`
+    (`app/ui/src/web.rs`): the command layer and client are linked into
+    the same wasm module and `invoke` calls them in-process. The UI code
+    above `invoke` is unchanged. `app/ui/build-web.sh` produces
+    `app/dist-web/`, a static bundle (wasm 10 MB, 2.8 MB gzipped).
+  - [x] `Commands::dispatch(name, json)` in `app/commands` routes all 44
+    commands by name, with the argument and result shapes Tauri's IPC
+    carries. Four native tests.
+  - [x] `WebEdge`: events to the UI's registered handler; notifications
+    through the Notification API when permitted and the page is not
+    focused; the key in database `zink`, state in `zink.state`.
+    Subscriptions, direct delivery and the 60 s refresh are the shared
+    code, unchanged.
+  - [x] One live instance per origin: a Web Lock taken at start, before
+    anything opens a client or creates a key. A second tab shows "zink is
+    open elsewhere". A browser without Web Locks proceeds unguarded.
+  - [x] The Me screen says when the browser may evict zink's data and
+    offers to ask it not to; it says so again, with what to do, when the
+    browser declines. Notification permission is asked from the same
+    place. Both wait for a click.
+  - [x] `web/e2e/run.sh` (headless Chromium over WebDriver): two browser
+    profiles set up on a real relay, add each other, exchange a message
+    each way without a reload, and a second tab stands down. Not part of
+    the per-slice checklist; it needs `python3`, which the dev shell does
+    not provide.
+  - [x] The app crates are their own workspace roots, so they build in
+    place from a worktree nested in another checkout. `web/smoke/run.sh`
+    now also tests `app/commands` and checks the web build of the UI.
+  - [x] ADR 0005 written; SPEC §11's client-scope row, the two SPEC
+    sentences about the browser client, ADR 0001's status and a note in
+    ADR 0003 updated.
+
+  Left for later slices or follow-ups:
+  - Camera scanning answers "not available in the browser yet" (S7).
+  - Page-created notifications throw on Android Chrome, which wants a
+    service worker to show them; they are dropped there until S8.
+  - The dispatcher's route list and Tauri's forwarders are two lists of
+    the same 44 names. Nothing ties them together but the end-to-end run.
+  - Bundle size: no `wasm-opt` pass yet.
+  - Found, not fixed: after "finish setup" the onboarding's last step
+    ("you're all set — this is your code") is replaced by the chat list
+    as soon as the reloaded state reports a profile. The logic is shared,
+    so the native app should show the same; S9/S10 lean on that screen.
 - **S7 · Camera QR scanning.** The web shell answers the UI's existing
   `plugin:barcode-scanner|scan` and `cancel` commands with its own camera
   overlay (`<video>` preview, frames via a canvas to the decoder), so the
@@ -326,16 +362,16 @@ The work is mostly plumbing:
 
 ## Docs this will touch
 
-- **New ADR:** the browser client as second shell, written when the web
-  shell lands (S6) so it records what was built. It supersedes ADR
-  0001's deferral and records the app-host trust role and the
-  one-identity-per-origin consequence.
-- **ADR 0003:** a note that a browser-reachable relay needs a proxied
-  HTTPS `relay_url`.
-- **SPEC:** update the §11 client-scope row and the relay paragraph's
-  "a browser client needs a domain + cert, post-MVP" sentence.
-- **`docs/design/client-core.md`:** add the PWA edge to the shape diagram
-  (S6). Its wasm paragraph and DEV-SETUP §2 are done with S2.
+- **ADR 0005** (done with S6): the browser client as second shell. It
+  supersedes ADR 0001's deferral and records the app-host trust role and
+  the one-identity-per-origin consequence.
+- **ADR 0003** (done with S6): a note that a browser-reachable relay
+  needs a proxied HTTPS `relay_url`.
+- **SPEC** (done with S6): the §11 client-scope row and the relay
+  paragraph's sentence about what a browser client needs.
+- **`docs/design/client-core.md`** (done): the shells and the shared
+  command layer are in the shape diagram (S6); its wasm paragraph and
+  DEV-SETUP §2 came with S2.
 - **`docs/design/transport.md`:** mailbox dials carry the relay URL (done
   with S1, with the identity rule in `relay-lifecycle.md` §2); the
   `Send` bounds hold on wasm via the adapter bridge (done with S2, with

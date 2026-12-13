@@ -1,6 +1,8 @@
 # 0001 · Native-first client (Tauri v2) over PWA/WASM for the MVP
 
-- **Status:** Accepted
+- **Status:** Accepted — the deferral of the browser client is superseded by
+  [0005](./0005-browser-client-second-shell.md), which built it as a second
+  shell rather than a second implementation
 - **Date:** 2026-07-11
 - **Tenets:** 5 (relays are untrusted infrastructure), 9 (p2p when possible, relayed when necessary)
 - **Where it landed:** project 1-mvp · Stage C pivot (SPEC §11 updated); C-spike verified

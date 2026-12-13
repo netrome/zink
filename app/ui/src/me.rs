@@ -313,6 +313,7 @@ pub(crate) fn MeView(
     view! {
         <main>
             <h3>"me"</h3>
+            {crate::browser_setup()}
             <div class="pending">
                 {move || {
                     my_avatar.get().map(|url| view! { <img class="avatar avatar-lg" src=url /> })

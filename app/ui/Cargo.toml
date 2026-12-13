@@ -4,11 +4,18 @@ version = "0.1.0"
 edition = "2024"
 
 # Standalone crate (outside the workspace, like the rest of app/): compiles
-# to WASM only, for the Tauri webview. Built by app/ui/build.sh into
-# app/dist/pkg/ — cargo plus the wasm-bindgen CLI, no extra tools.
+# to WASM only. Two builds of one UI, differing in what sits behind
+# `invoke` — cargo plus the wasm-bindgen CLI, no extra tools:
+#   build.sh      for the Tauri webview (commands over IPC) -> app/dist/pkg/
+#   build-web.sh  for a browser, feature `web` (the command layer and the
+#                 client linked in, called in-process)       -> app/dist-web/
 
 [lib]
 crate-type = ["cdylib"]
+
+[features]
+# The web shell: link the command layer into the bundle (src/web.rs).
+web = ["dep:serde_json", "dep:zink-app-commands", "dep:zink-client"]
 
 [dependencies]
 js-sys = "0.3"
@@ -22,17 +29,34 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "Blob",
     "CanvasRenderingContext2d",
+    "Document",
     "File",
     "FileList",
     "HtmlCanvasElement",
     "HtmlInputElement",
     "ImageBitmap",
     "MediaQueryList",
+    "Notification",
+    "NotificationOptions",
+    "NotificationPermission",
     "Window",
     "console",
 ] }
 zink-app-dto = { path = "../dto" }
+# Web shell only. serde_json carries arguments and results to the in-process
+# dispatcher (already in the tree via leptos); zink-client is named for its
+# browser storage-persistence query.
+serde_json = { version = "1", optional = true }
+zink-app-commands = { path = "../commands", optional = true }
+zink-client = { path = "../../crates/zink-client", optional = true }
 
 [profile.release]
 opt-level = "s"
 lto = "thin"
+# No names or debug sections in the shipped module: the web bundle links
+# the whole client, and unstripped it is several times the size.
+strip = true
+
+# Its own workspace root: built standalone, and never claimed by a workspace
+# in a parent directory (a git worktree nested in another checkout).
+[workspace]

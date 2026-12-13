@@ -9,3 +9,7 @@ edition = "2024"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+
+# Its own workspace root: built standalone, and never claimed by a workspace
+# in a parent directory (a git worktree nested in another checkout).
+[workspace]
