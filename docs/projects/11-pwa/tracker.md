@@ -465,6 +465,8 @@ The work is mostly plumbing:
     tarball, the relay's flags and ports, a Caddy config with app and
     relay on one hostname (the app under `/app/`) and one with a hostname
     each, two `curl` checks, and the allow-list note.
+  - [x] The flake has a `zink-web` package: the bundle as a store path,
+    built by the same `build-web.sh`, for a NixOS host to serve.
   - [x] The bundle works from a sub-path: the tab icon was the one file
     asked for from the host's root. The end-to-end run now serves the app
     from `/app/`.

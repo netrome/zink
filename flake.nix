@@ -247,6 +247,37 @@
             meta.mainProgram = "zink-relay";
           };
           default = zink-relay;
+
+          # `nix build .#zink-web` — the web app as a directory of static
+          # files (DEV-SETUP §6), for a server config to point its file
+          # server at. app/ui is its own workspace, so it brings its own
+          # lock file; the build is the same script a checkout runs.
+          zink-web = rustPlatform.buildRustPackage {
+            pname = "zink-web";
+            version = "0.1.0";
+            src = ./.;
+            cargoRoot = "app/ui";
+            cargoLock.lockFile = ./app/ui/Cargo.lock;
+            # Must match the wasm-bindgen crate in that lock file, like the
+            # dev shell's.
+            nativeBuildInputs = [ pkgs.wasm-bindgen-cli_0_2_126 ];
+            # ring compiles C, and gcc cannot emit wasm (see wasmEnv above).
+            CC_wasm32_unknown_unknown = "${pkgs.llvmPackages.clang-unwrapped}/bin/clang";
+            AR_wasm32_unknown_unknown = "${pkgs.llvmPackages.bintools-unwrapped}/bin/llvm-ar";
+            buildPhase = ''
+              runHook preBuild
+              sh app/ui/build-web.sh
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              cp -r app/dist-web $out
+              runHook postInstall
+            '';
+            doCheck = false;
+            # Nothing here is a native binary to strip or patch.
+            dontFixup = true;
+          };
         });
 
       formatter = forAllSystems (pkgs: pkgs.nixpkgs-fmt);

@@ -468,6 +468,10 @@ sudo mkdir -p /srv/zink-web
 sudo tar -xzf "zink-web-$VERSION.tar.gz" -C /srv/zink-web
 ```
 
+With Nix, `nix build .#zink-web` is the same directory as a package: a
+server config takes it from this flake's `packages.<system>.zink-web` and
+points its file server at the store path.
+
 Any static host will do, at a hostname's root or under a path. To update,
 replace the directory's contents: browsers that have the app fetch the new
 one on their next launch and run it from the launch after.
