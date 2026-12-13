@@ -3,6 +3,7 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 use zink_app_dto::{AppState, QrPayload, RELAY_QR_PREFIX, RecordPreview};
 
+use crate::invite::InviteLink;
 use crate::{NoArgs, avatar_data_url, image, invoke};
 
 /// The Me form's in-progress edits (S4, U8): App-lifetime signals, so a tab
@@ -389,7 +390,8 @@ pub(crate) fn MeView(
                     .map(|record| {
                         view! {
                             <div id="qr" inner_html=record.svg></div>
-                            <div id="record-text">{record.text}</div>
+                            <div id="record-text">{record.text.clone()}</div>
+                            <InviteLink code=record.text ok=ok err=err />
                         }
                     })
             }}

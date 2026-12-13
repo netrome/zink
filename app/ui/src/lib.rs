@@ -6,6 +6,7 @@ mod chat;
 mod chats;
 mod draft;
 mod image;
+mod invite;
 mod invoke;
 mod me;
 mod onboarding;
@@ -136,6 +137,21 @@ fn App() -> impl IntoView {
     let ok = move |text: &str| flash(text.to_string(), "ok");
     let err = move |text: String| flash(format!("❌ {text}"), "err");
 
+    // A friend's code that came in by invite link (S10), until the screen
+    // it belongs on takes it. Only a browser is opened by links.
+    let invite = RwSignal::new(None::<String>);
+    #[cfg(feature = "web")]
+    {
+        invite.set(web::take_invite());
+        // A link opened in the tab the app already runs in changes only the
+        // fragment: no page load, so no start to read it at.
+        window_event_listener(leptos::ev::hashchange, move |_| {
+            if let Some(code) = web::take_invite() {
+                invite.set(Some(code));
+            }
+        });
+    }
+
     let load_state = move || {
         spawn_local(async move {
             match invoke::invoke::<AppState>("app_state", &NoArgs {}).await {
@@ -221,6 +237,14 @@ fn App() -> impl IntoView {
         view.set(View::Chats);
     };
 
+    // An invite reaching a user who is already set up is a contact to add,
+    // on People. (A new user's setup takes it instead.)
+    Effect::new(move |_| {
+        if invite.with(Option::is_some) && state.with(Option::is_some) && !onboarding.get() {
+            view.set(View::People);
+        }
+    });
+
     view! {
         // Above both the takeover and the app: setup has problems to
         // report too (a name not chosen, a relay that refused).
@@ -235,6 +259,7 @@ fn App() -> impl IntoView {
             if onboarding.get() {
                 return view! {
                     <OnboardingView
+                        invite=invite
                         reload=load_state
                         on_done=finish_onboarding
                         err=err
@@ -288,6 +313,7 @@ fn App() -> impl IntoView {
                     state=state
                     reload=load_state
                     form=add_contact_form
+                    invite=invite
                     open_person=open_person
                     ok=ok
                     err=err

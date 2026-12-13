@@ -42,6 +42,9 @@ impl Friend {
 
 #[component]
 pub(crate) fn OnboardingView(
+    /// A friend's code that arrived by invite link (S10): taken as if it
+    /// had been scanned on the relay step.
+    invite: RwSignal<Option<String>>,
     reload: impl Fn() + Copy + Send + 'static,
     on_done: impl Fn() + Copy + Send + 'static,
     err: impl Fn(String) + Copy + Send + 'static,
@@ -123,6 +126,12 @@ pub(crate) fn OnboardingView(
             }
         });
     };
+    Effect::new(move |_| {
+        if let Some(code) = invite.get() {
+            invite.set(None);
+            take_friend(code);
+        }
+    });
     // The confirmed adoption: ask their relays for a mailbox, and stage the
     // ones that say yes. A relay that refuses is named; the friend is
     // added at the end regardless.
@@ -290,6 +299,17 @@ pub(crate) fn OnboardingView(
                 OnboardStep::Identity => {
                     view! {
                         <h3>"welcome to zink"</h3>
+                        {move || {
+                            friend
+                                .get()
+                                .map(|given| {
+                                    view! {
+                                        <div class="dim">
+                                            {format!("{} will be your first contact", given.label())}
+                                        </div>
+                                    }
+                                })
+                        }}
                         <div class="dim">"what should people call you?"</div>
                         <input
                             placeholder="your name"

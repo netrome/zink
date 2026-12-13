@@ -4,7 +4,9 @@ a reload. Alice sets up on two relays, one of which gives nobody else a
 mailbox. Bob knows no relay: he sets up by pointing his camera at alice's
 code (Chromium plays a video file as the camera, and the file is a picture
 of the code alice's own page drew) and taking the offer to use her relays —
-one lets him in, one refuses, and she is his first contact.
+one lets him in, one refuses, and she is his first contact. Carol has
+only a link alice sent her: it opens the app with alice in place, and once
+set up she adds bob from his link the same way.
 
 Then the app as an installed thing: its service worker holds a copy of it,
 shows its notifications, picks up a new deploy on the launch after it has
@@ -52,7 +54,7 @@ def webdriver(method, path, body=None):
 class Browser:
     """One headless browser with its own profile, on the app."""
 
-    def __init__(self, name, camera_shows=None):
+    def __init__(self, name, camera_shows=None, at=APP):
         self.name = name
         args = ["--headless=new", "--disable-gpu", "--window-size=420,860", *FAKE_CAMERA]
         if camera_shows:
@@ -60,7 +62,7 @@ class Browser:
         chrome = {"args": args}
         capabilities = {"alwaysMatch": {"goog:chromeOptions": chrome}}
         self.session = webdriver("POST", "/session", {"capabilities": capabilities})["sessionId"]
-        webdriver("POST", f"/session/{self.session}/url", {"url": APP})
+        webdriver("POST", f"/session/{self.session}/url", {"url": at})
 
     def js(self, script, *args):
         body = {"script": script, "args": list(args)}
@@ -213,6 +215,17 @@ class Browser:
         self.click("add from pasted text")
         self.wait_for("added " + name)
 
+    def invite_link(self):
+        """The invite link on this user's own page."""
+        self.click("Me")
+        self.wait_for("copy invite link")
+        return self.js("return document.querySelector('#invite-link').innerText")
+
+    def address_must_be_bare(self):
+        """An invite link's code is gone from the address bar once read."""
+        if self.js("return location.href") != APP:
+            self.fail("kept the invite in its address: " + self.js("return location.href"))
+
     def camera_must_be_off(self):
         self.wait_until(
             "return !document.querySelector('video')"
@@ -234,7 +247,7 @@ class Browser:
 # Given: alice, set up on two relays, and a camera's view of her code
 alice = Browser("alice")
 alice_on_camera = os.path.join(WORK, "alice.y4m")
-alice.set_up("alice", relays=[RELAY, CLOSED_RELAY], film_code_to=alice_on_camera)
+alice_code = alice.set_up("alice", relays=[RELAY, CLOSED_RELAY], film_code_to=alice_on_camera)
 
 # When: bob, who knows no relay, sets up from her code
 bob = Browser("bob", camera_shows=alice_on_camera)
@@ -295,6 +308,42 @@ bob.fill("message", "hi alice, got it")
 bob.click("send")
 alice.wait_for("hi alice, got it")
 print("ok: a message each way, live")
+
+# Given: alice's invite link, as her own page shows it
+alice_link = alice.invite_link()
+if alice_link != APP + "#" + alice_code:
+    alice.fail(f"offers {alice_link!r} as her invite link")
+
+# When: carol, who has never run the app, opens it
+carol = Browser("carol", at=alice_link)
+
+# Then: setup starts with alice in place and offers her relays, and the
+# link's code has left the address bar
+carol.wait_for("alice will be your first contact")
+carol.address_must_be_bare()
+carol.fill("your name", "carol")
+carol.click("continue")
+carol.wait_for("start on alice's relay?")
+carol.click("use their relay")
+carol.wait_for("alice will be in your people")
+carol.click("finish setup")
+carol.wait_for("alice is in your people")
+carol.click("start chatting")
+carol.wait_for("+ new chat")
+print("ok: set up from an invite link")
+
+# When: carol, now set up, opens bob's link in the running app
+carol.js("location.href = arguments[0]", bob.invite_link())
+
+# Then: she is asked before he is added
+carol.wait_for("add bob?")
+carol.address_must_be_bare()
+if "added bob" in carol.text():
+    carol.fail("added someone because a link said so")
+carol.click("add to my people")
+carol.wait_for("added bob")
+print("ok: an invite link asked before adding")
+carol.quit()
 
 # Given: the app's service worker, holding a copy of every file in the bundle
 SHELL = "(await caches.keys()).filter(name => name.startsWith('zink-shell-'))"

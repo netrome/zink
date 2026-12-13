@@ -422,13 +422,37 @@ The work is mostly plumbing:
   no relay, which only removing every relay on the Me screen produces).
   Noticed, not changed: a relay typed in by hand is still saved without
   being asked first, so a refusal there surfaces only later, on receive.
-- **S10 · Invite link.** The web shell reads a `#ZINK:…` fragment at
-  start, clears it from the address bar, and feeds it to the same
-  add-contact flow as a scan: a new user goes name → confirm inviter (and
-  relay, via S9) → done; an existing user just sees the add-contact card.
-  The Me screen gets "copy invite link". The web shell builds it from its
-  own origin; the native app needs to be told the web app's URL, as an
-  optional setting, and shows no link button without it.
+- **S10 · Invite link.** ✅ 2026-12-13. UI only: no command, DTO or wire
+  change.
+  - [x] The web shell reads a `#ZINK:…` fragment once it is the live
+    instance, and again whenever the address changes under a running app,
+    and clears it from the address bar. A tab that stands down as the
+    second instance leaves the link in place for a reload.
+  - [x] A new user's setup takes the code as if scanned on the relay step
+    (S9): the name step says "alice will be your first contact", the relay
+    step offers her relays, and she is added at finish.
+  - [x] A user already set up lands on People with a confirm card ("add
+    bob?"). A code from a link always asks first, where a scanned or
+    pasted one for a new person is added at once: any page can make such a
+    link. The card is S9's, which now also stands without a relay offer.
+  - [x] The Me screen shows the invite link under the code, with **copy
+    invite link**. The text stays visible in case the clipboard is
+    refused.
+  - [x] The web shell builds the link from its own address. The native
+    app asks for a web app's address on the Me screen (optional, kept in
+    the webview's `localStorage` as a setting of that install's UI) and
+    shows no link without one.
+  - [x] Tests, in a browser: the link's shape and what is refused as a web
+    app address; which fragments count as an invite. End to end: carol
+    opens alice's link in a fresh browser, sets up on alice's relay and has
+    alice as a contact; then opens bob's link in the running app, is asked,
+    and adds him. The address bar is bare after each.
+
+  Not covered by a run: the native app's address setting and its copy
+  button (compiled and linted only). Noticed, not changed: a newcomer who
+  arrives by link gets the inviter as a contact at finish with no way to
+  decline short of abandoning setup, the same as after scanning a friend's
+  code there.
 - **S11 · Hosting guide and live run.** The PWA bundle ships as a release
   artifact, with a copy-paste guide for serving it from any HTTPS static
   host. One example co-hosts it with a relay behind a single reverse

@@ -17,6 +17,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Notification, NotificationPermission};
 use zink_app_commands::{Commands, Emit, Locate, Notify};
+use zink_app_dto::is_contact_code;
 use zink_client::browser_keystore::{self, Persistence};
 
 /// The database the device key lives in; client state is `zink.state`.
@@ -64,6 +65,30 @@ pub async fn dispatch(command: &str, args: serde_json::Value) -> Result<serde_js
     }
     let commands = COMMANDS.with(Rc::clone);
     commands.dispatch(command, args).await
+}
+
+/// The code of the invite link this page was opened by, if it was
+/// (`https://<app>/#ZINK:…`, `crate::invite`). Taking it clears it from
+/// the address bar: the link has done its work, and should not do it again
+/// on a reload or travel on in a copied address.
+pub fn take_invite() -> Option<String> {
+    let window = web_sys::window()?;
+    let location = window.location();
+    let code = invite_in(&location.hash().ok()?)?;
+    let here = format!("{}{}", location.pathname().ok()?, location.search().ok()?);
+    if let Ok(history) = window.history() {
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&here));
+    }
+    Some(code)
+}
+
+/// The person's code in an address's fragment, if that is what it holds.
+/// Routing only: the command layer parses and verifies the code.
+fn invite_in(fragment: &str) -> Option<String> {
+    let text = fragment.strip_prefix('#').unwrap_or(fragment);
+    // A messenger may have escaped the colon on the link's way here.
+    let text = js_sys::decode_uri_component(text).ok()?.as_string()?;
+    is_contact_code(&text).then(|| text.trim().to_string())
 }
 
 /// Call `handler` whenever stored messages change.
@@ -253,5 +278,46 @@ pub fn BrowserSetup() -> impl IntoView {
             }
             _ => None,
         }}
+    }
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+
+    use super::invite_in;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    #[wasm_bindgen_test]
+    fn invite_in__should_find_a_persons_code_escaped_or_not() {
+        // Given
+        let fragments = ["#ZINK:ABC234", "#ZINK%3AABC234", "#zink:abc234"];
+
+        // When
+        let codes = fragments.map(invite_in);
+
+        // Then
+        assert_eq!(
+            codes,
+            [
+                Some("ZINK:ABC234".to_string()),
+                Some("ZINK:ABC234".to_string()),
+                Some("zink:abc234".to_string()),
+            ]
+        );
+    }
+
+    #[wasm_bindgen_test]
+    fn invite_in__should_leave_any_other_fragment_alone() {
+        // Given
+        let fragments = ["", "#", "#chats", "#ZINK-RELAY:id@1.2.3.4:1", "#%E0%A4%A"];
+
+        // When
+        let codes = fragments.map(invite_in);
+
+        // Then
+        assert_eq!(codes, [None, None, None, None, None]);
     }
 }

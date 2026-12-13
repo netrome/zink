@@ -19,14 +19,18 @@ struct PendingUpdate {
     changes: Vec<String>,
 }
 
-/// A new person's code, scanned or pasted while this device has no home
-/// relay (project 11 S9): held for the user to say whether their relays
-/// should become ours too, before the contact is added either way.
+/// A new person's code, held for the user's say before it is added. Two
+/// things put one here (project 11): this device has no home relay, and
+/// the code names relays that could become ours too (S9); or the code came
+/// by invite link, which any page can make, so opening one adds nobody on
+/// its own (S10).
 #[derive(Clone)]
-struct PendingAdoption {
+struct PendingAdd {
     payload: String,
     /// What they call themselves, if the code says.
     name: Option<String>,
+    /// Their relays, on offer as ours. Empty: there is only the add to
+    /// confirm.
     offers: Vec<RelayOffer>,
 }
 
@@ -59,6 +63,8 @@ pub(crate) fn PeopleView(
     state: RwSignal<Option<AppState>>,
     reload: impl Fn() + Copy + Send + 'static,
     form: AddContactForm,
+    /// A code that arrived by invite link (S10), to be taken from here.
+    invite: RwSignal<Option<String>>,
     open_person: impl Fn(String) + Copy + Send + 'static,
     ok: impl Fn(&str) + Copy + Send + 'static,
     err: impl Fn(String) + Copy + Send + 'static,
@@ -75,9 +81,9 @@ pub(crate) fn PeopleView(
     // A scanned record matching an existing contact, awaiting the confirm
     // card (R1) — Some switches the composer to the card.
     let pending = RwSignal::new(None::<PendingUpdate>);
-    // A new person's code whose relays are on offer (S9) — Some switches
-    // the composer to that card.
-    let adoption = RwSignal::new(None::<PendingAdoption>);
+    // A new person's code awaiting the user's say (S9, S10) — Some
+    // switches the composer to that card.
+    let adoption = RwSignal::new(None::<PendingAdd>);
     // True while the offered relays are being asked for a mailbox.
     let asking = RwSignal::new(false);
 
@@ -116,8 +122,10 @@ pub(crate) fn PeopleView(
     // Every scan/paste triages first (R1): a record overlapping a stored
     // contact detours to the confirm card instead of erroring on a petname
     // mismatch; a genuinely new one flows to the plain add. A relay code
-    // (R4) is redirected — relays are yours, not a person.
-    let submit = move |payload: String| {
+    // (R4) is redirected — relays are yours, not a person. `confirm`: ask
+    // before adding even where a scan would not, for a code the user did
+    // not bring here themselves.
+    let submit = move |payload: String, confirm: bool| {
         if payload.trim().starts_with(RELAY_QR_PREFIX) {
             return err("that's a relay code — add it from your page (me → your relays)".into());
         }
@@ -134,8 +142,8 @@ pub(crate) fn PeopleView(
                         petname,
                         changes: preview.changes,
                     })),
-                    None if preview.adoptable_relays.is_empty() => add(payload, None),
-                    None => adoption.set(Some(PendingAdoption {
+                    None if preview.adoptable_relays.is_empty() && !confirm => add(payload, None),
+                    None => adoption.set(Some(PendingAdd {
                         payload,
                         name: preview.name,
                         offers: preview.adoptable_relays,
@@ -145,6 +153,13 @@ pub(crate) fn PeopleView(
             }
         });
     };
+
+    Effect::new(move |_| {
+        if let Some(code) = invite.get() {
+            invite.set(None);
+            submit(code, true);
+        }
+    });
 
     // The confirmed adoption: ask their relays for a mailbox, make the ones
     // that say yes our home relays, then add the contact — which happens
@@ -331,7 +346,7 @@ pub(crate) fn PeopleView(
             let result = invoke::invoke::<Scanned>("plugin:barcode-scanner|scan", &args).await;
             scanning.set(false);
             match result {
-                Ok(scanned) => submit(scanned.content),
+                Ok(scanned) => submit(scanned.content, false),
                 Err(e) => crate::scan_failed(err, e),
             }
         });
@@ -385,28 +400,43 @@ pub(crate) fn PeopleView(
                     }
                         .into_any()
                 } else if let Some(offer) = adoption.get() {
-                    // The adopt card (S9): no relay of our own yet, and
-                    // this person's code names theirs.
+                    // The confirm card for a new person (S9, S10), with the
+                    // offer of their relays when we have none of our own.
                     let who = offer.name.clone().unwrap_or_else(|| "this person".into());
+                    let adopting = !offer.offers.is_empty();
+                    let relays = adopting
+                        .then(|| {
+                            view! {
+                                <div>
+                                    "you have no relay yet, so nobody can leave you a message. "
+                                    {format!("{who} uses:")}
+                                </div>
+                                {offer
+                                    .offers
+                                    .iter()
+                                    .map(|relay| {
+                                        view! { <div class="dim">{relay.label.clone()}</div> }
+                                    })
+                                    .collect::<Vec<_>>()}
+                                <div class="dim">
+                                    "whoever runs a relay decides who gets a mailbox there."
+                                </div>
+                                <button on:click=adopt_and_add disabled=move || asking.get()>
+                                    {move || {
+                                        if asking.get() {
+                                            "asking…"
+                                        } else {
+                                            "add, and use their relay"
+                                        }
+                                    }}
+                                </button>
+                            }
+                        });
                     view! {
-                        <h3>{format!("add {who}")}</h3>
-                        <div>
-                            "you have no relay yet, so nobody can leave you a message. "
-                            {format!("{who} uses:")}
-                        </div>
-                        {offer
-                            .offers
-                            .iter()
-                            .map(|relay| view! { <div class="dim">{relay.label.clone()}</div> })
-                            .collect::<Vec<_>>()}
-                        <div class="dim">
-                            "whoever runs a relay decides who gets a mailbox there."
-                        </div>
-                        <button on:click=adopt_and_add disabled=move || asking.get()>
-                            {move || if asking.get() { "asking…" } else { "add, and use their relay" }}
-                        </button>
-                        <button class="secondary" on:click=add_without_adopting>
-                            "just add"
+                        <h3>{format!("add {who}?")}</h3>
+                        {relays}
+                        <button class:secondary=adopting on:click=add_without_adopting>
+                            {if adopting { "just add" } else { "add to my people" }}
                         </button>
                         <button class="secondary" on:click=move |_| adoption.set(None)>
                             "cancel"
@@ -429,7 +459,7 @@ pub(crate) fn PeopleView(
                             prop:value=move || paste.get()
                             on:input=move |ev| paste.set(event_target_value(&ev))
                         />
-                        <button class="secondary" on:click=move |_| submit(paste.get_untracked())>
+                        <button class="secondary" on:click=move |_| submit(paste.get_untracked(), false)>
                             "add from pasted text"
                         </button>
                         <button

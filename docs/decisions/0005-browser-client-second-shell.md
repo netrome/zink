@@ -67,6 +67,12 @@ It is deliberately a weaker client, and four limits are part of the decision:
   change the code: installing to the home screen does not turn the host into a
   one-time trust like an APK. The worker holds the app's files and shows its
   notifications; keys, messages and relay connections stay in the page.
+- **An invite link is a contact code in the address's fragment**
+  (`https://<app>/#ZINK:…`). Browsers do not send a fragment to the server, so
+  the host serves the app without learning who invited whom; the app reads the
+  code and clears it from the address bar. Any page can make such a link, so a
+  code that arrives by one is never added without the user's say, where a code
+  the user scanned or pasted themselves is.
 - **One identity per origin.** IndexedDB is origin-scoped, so the same person on
   two hosts of the app is two devices, linked by the existing pairing flow. No
   new identity concept.

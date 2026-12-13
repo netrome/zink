@@ -82,9 +82,9 @@ The web app itself: `./app/ui/build-web.sh` builds the static bundle into
 is replacing the directory's contents: `sw.js` carries a hash of the bundle,
 so browsers that have the app pick the new one up on their own (it takes over
 on the launch after it has downloaded).
-`./web/e2e/run.sh` builds it and drives two headless browsers through setup,
+`./web/e2e/run.sh` builds it and drives headless browsers through setup,
 a camera scan of a contact code (a video file stands in for the camera), a
-chat against a local relay, then a redeploy and a launch with the host gone
+chat against a local relay, a setup from an invite link, then a redeploy and a launch with the host gone
 (needs `python3` as well).
 
 ## 3. Android (native phone client)
