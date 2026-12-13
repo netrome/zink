@@ -18,7 +18,6 @@ mod web;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
-use wasm_bindgen::prelude::wasm_bindgen;
 
 use chat::ChatView;
 use chats::ChatsView;
@@ -30,7 +29,7 @@ use person::PersonView;
 use zink_app_dto::{AppState, Inbox, Key, Message};
 
 #[cfg(not(feature = "web"))]
-#[wasm_bindgen(start)]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     leptos::mount::mount_to_body(App);
 }
@@ -38,7 +37,9 @@ pub fn start() {
 /// In a browser the app first has to be the only instance in its origin:
 /// the lock is taken before anything opens a client or creates a key.
 #[cfg(feature = "web")]
-#[wasm_bindgen(start)]
+// Not the start function under test: the scanner's browser tests load this
+// module too, and must not get an app mounted over them.
+#[cfg_attr(not(test), wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn start() {
     // Not leptos' `spawn_local`: its executor exists only once something
     // is mounted, which is what this is deciding.
@@ -136,9 +137,13 @@ fn App() -> impl IntoView {
         spawn_local(async move {
             match invoke::invoke::<AppState>("app_state", &NoArgs {}).await {
                 Ok(loaded) => {
-                    // First run (no profile) → the onboarding takeover; once a
-                    // profile exists, the normal app shell.
-                    onboarding.set(loaded.name.is_none());
+                    // First run (no profile) → the onboarding takeover. Only
+                    // ever raised here: the takeover ends when the user
+                    // leaves its last step, not when the profile it just
+                    // saved shows up in a reload.
+                    if loaded.name.is_none() {
+                        onboarding.set(true);
+                    }
                     state.set(Some(loaded));
                 }
                 Err(e) => err(e),

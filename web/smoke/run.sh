@@ -19,9 +19,10 @@ trap cleanup EXIT
 cargo clippy -q -p zink-client --target wasm32-unknown-unknown \
   --features browser-checks --lib --test browser -- -D warnings
 # The app layers above the client: the shared command layer (its tests are
-# native) and the web shell's build of the UI, which links all of it.
+# native) and the web shell's build of the UI, which links all of it. The
+# UI's own tests (the QR scanner's decoding) run in the browser.
 (cd app/commands && cargo test -q)
-(cd app/ui && cargo check -q --target wasm32-unknown-unknown --features web)
+(cd app/ui && cargo test --target wasm32-unknown-unknown --features web)
 cargo build -q -p zink-relay
 
 # The mailbox endpoint (UDP) and the relay server (TCP), on a port pair

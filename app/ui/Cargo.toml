@@ -15,7 +15,20 @@ crate-type = ["cdylib"]
 
 [features]
 # The web shell: link the command layer into the bundle (src/web.rs).
-web = ["dep:serde_json", "dep:zink-app-commands", "dep:zink-client"]
+web = [
+    "dep:rqrr",
+    "dep:serde_json",
+    "dep:zink-app-commands",
+    "dep:zink-client",
+    # The camera scanner (src/web/scan.rs).
+    "web-sys/HtmlVideoElement",
+    "web-sys/ImageData",
+    "web-sys/MediaDevices",
+    "web-sys/MediaStream",
+    "web-sys/MediaStreamConstraints",
+    "web-sys/MediaStreamTrack",
+    "web-sys/Navigator",
+]
 
 [dependencies]
 js-sys = "0.3"
@@ -47,8 +60,20 @@ zink-app-dto = { path = "../dto" }
 # dispatcher (already in the tree via leptos); zink-client is named for its
 # browser storage-persistence query.
 serde_json = { version = "1", optional = true }
+# The QR decoder behind camera scanning: browsers' own BarcodeDetector is
+# missing on iOS Safari, Firefox and most desktop Chrome. Pure Rust, and
+# without its default `img` feature it brings no image stack.
+rqrr = { version = "0.10", default-features = false, optional = true }
 zink-app-commands = { path = "../commands", optional = true }
 zink-client = { path = "../../crates/zink-client", optional = true }
+
+[dev-dependencies]
+# Renders the codes the scanner's tests decode; the command layer already
+# uses it to draw them.
+qrcode = { version = "0.14.1", default-features = false }
+# The scanner's tests run in a browser, as the code does; the same harness
+# as zink-client's browser tier.
+wasm-bindgen-test = "0.3"
 
 [profile.release]
 opt-level = "s"

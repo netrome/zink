@@ -79,8 +79,9 @@ wasm clients through the relay. Add `-- --nocapture` to see its timings.
 
 The web app itself: `./app/ui/build-web.sh` builds the static bundle into
 `app/dist-web/`; serve that directory with any static file server.
-`./web/e2e/run.sh` builds it and drives two headless browsers through setup
-and a chat against a local relay (needs `python3` as well).
+`./web/e2e/run.sh` builds it and drives two headless browsers through setup,
+a camera scan of a contact code (a video file stands in for the camera), and
+a chat against a local relay (needs `python3` as well).
 
 ## 3. Android (native phone client)
 

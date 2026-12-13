@@ -48,4 +48,4 @@ done
 
 # A dead mailbox socket: a browser has no UDP, so the relay URL is the route.
 python3 web/e2e/chat.py "http://127.0.0.1:$driver_port" "http://127.0.0.1:$app_port/" \
-  "$id@203.0.113.9:1#http://127.0.0.1:$relay_port"
+  "$id@203.0.113.9:1#http://127.0.0.1:$relay_port" "$work"

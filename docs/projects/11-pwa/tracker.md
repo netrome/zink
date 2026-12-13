@@ -86,7 +86,7 @@ The work is mostly plumbing:
 | Onboarding a friend | **One artifact carries everything: the inviter's contact record.** It already names the inviter's relays, so a new user who scans it, or opens an invite link holding it, is offered those relays as their own home relays in the same step (S9), then has the inviter as a first contact. The invite link is the same record in a URL fragment (`https://<app>/#ZINK:…`), which the browser never sends to the app host (S10). Adopting is client policy and always a confirmed choice; no wire change. Starting simple: offered only to a user with no home relay yet, and no "don't share my relay" switch, because a record must name its relays to be reachable at all. Who may actually register stays the relay's call (its allow-list), and a refusal already surfaces as such. |
 | Keystore at rest | **Parity with native**: plaintext in IndexedDB, as native is a plaintext file today. At-rest encryption remains the keystore follow-up for both shells. |
 | Testing browser adapters | **Resolved in S3: `wasm-bindgen-test` in headless Chromium**, one new wasm-only dev-dependency plus Chromium and chromedriver in the Nix dev shell. Core logic stays covered natively on doubles; the browser tier runs only what a browser alone can prove: the store contract against the IndexedDB adapter, and the client end to end against a real relay. Node with an IndexedDB shim was rejected: it would test the shim. |
-| QR scanning | **Camera scanning is in scope** (S7): adding a friend is the first thing a new user does. The camera is `getUserMedia`; decoding needs a bundled decoder, because the built-in `BarcodeDetector` is missing on iOS Safari, Firefox, and most desktop Chrome (to confirm on devices). Proposed: a pure-Rust decoder (e.g. `rqrr`) compiled into the UI's WASM, one new dependency, justified by there being no platform decoder on the phones we most want to onboard. Pasting the `ZINK:` code stays as the fallback. |
+| QR scanning | **Camera scanning is in scope** (S7): adding a friend is the first thing a new user does. The camera is `getUserMedia`; decoding needs a bundled decoder, because the built-in `BarcodeDetector` is missing on iOS Safari, Firefox, and most desktop Chrome (to confirm on devices). So a pure-Rust decoder, `rqrr`, is compiled into the web build of the UI: one new dependency, justified by there being no platform decoder on the phones we most want to onboard. Pasting the `ZINK:` code stays as the fallback. |
 
 ## Constraints fixed by canon
 
@@ -310,24 +310,44 @@ The work is mostly plumbing:
     ADR 0003 updated.
 
   Left for later slices or follow-ups:
-  - Camera scanning answers "not available in the browser yet" (S7).
   - Page-created notifications throw on Android Chrome, which wants a
     service worker to show them; they are dropped there until S8.
   - The dispatcher's route list and Tauri's forwarders are two lists of
     the same 44 names. Nothing ties them together but the end-to-end run.
   - Bundle size: no `wasm-opt` pass yet.
-  - Found, not fixed: after "finish setup" the onboarding's last step
-    ("you're all set — this is your code") is replaced by the chat list
-    as soon as the reloaded state reports a profile. The logic is shared,
-    so the native app should show the same; S9/S10 lean on that screen.
-- **S7 · Camera QR scanning.** The web shell answers the UI's existing
-  `plugin:barcode-scanner|scan` and `cancel` commands with its own camera
-  overlay (`<video>` preview, frames via a canvas to the decoder), so the
-  three scan screens are unchanged. Starts with a spike: decode a real
-  `ZINK:` contact record, which is a dense code, from a phone camera on
-  iOS Safari and Android Chrome. If the bundled decoder is flaky there,
-  use `BarcodeDetector` where present and the bundled one elsewhere.
-  Camera denied or absent falls back to paste.
+  Fixed alongside: the onboarding's last step ("you're all set — this is
+  your code") was replaced by the chat list as soon as the reloaded state
+  reported a profile. A state reload now only raises the takeover; leaving
+  the last step ends it. Shared UI, so the native app gets the same fix;
+  the end-to-end run reads the code off that step.
+- **S7 · Camera QR scanning.** Built 2026-12-13; **the run on real
+  phones is still owed** before this is ticked.
+  - [x] The web shell answers the UI's `plugin:barcode-scanner|…`
+    commands (`request_permissions`, `scan`, `cancel`) with the plugin's
+    result shapes (`app/ui/src/web/scan.rs`), so the three scan screens
+    are unchanged. The camera is `getUserMedia` (back camera preferred) in
+    a `<video>` over the page, under the UI's existing cancel overlay;
+    every 150 ms a frame goes through a canvas (long side capped at 1280)
+    to the decoder. The camera is turned off and the preview removed
+    however the scan ends.
+  - [x] Decoder: `rqrr` 0.10 without default features, in the web build
+    only. The web bundle is 10.4 MB, 2.9 MB gzipped.
+  - [x] Refusals name the cause and point at the paste box: no HTTPS, no
+    camera, access refused, camera busy. A cancel is silent.
+  - [x] Scanner tests run in headless Chromium (`cargo test --target
+    wasm32-unknown-unknown --features web` in `app/ui`, now part of
+    `web/smoke/run.sh`): a contact-record-sized code read back, the same
+    washed out at three pixels a module, a picture with no code, and the
+    frame arithmetic. Six tests.
+  - [x] `web/e2e/run.sh`: bob adds alice by scanning. Chromium plays a
+    video file as his camera, and the file is a picture of the code
+    alice's page drew. A scan that sees no code runs until cancelled and
+    leaves no error and no preview behind.
+  - [ ] The spike this slice was to start with: a real `ZINK:` code read
+    by a phone camera on iOS Safari and Android Chrome (focus, glare,
+    angle, a dense code on a small screen). Needs the bundle on an HTTPS
+    origin. If the bundled decoder is flaky there, use `BarcodeDetector`
+    where present and the bundled one elsewhere.
 - **S8 · PWA packaging.** Manifest, icons, and a service worker that
   caches the app shell, so the app works offline and is installable. A
   new deploy must reach users: the worker activates a new version on the

@@ -5,6 +5,8 @@
 //! notifications, where the key lives — plus what only a browser needs:
 //! one live instance per origin, and asking the browser to keep our data.
 
+mod scan;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -36,10 +38,10 @@ thread_local! {
 /// Run a command by name, in-process. Arguments and result cross as JSON
 /// values, the shapes Tauri's IPC carries.
 pub async fn dispatch(command: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
-    // The native camera scanner is a Tauri plugin; scanning in a browser
-    // is its own slice. Until then the paste box is the way in.
-    if command.starts_with("plugin:") {
-        return Err("scanning is not available in the browser yet — paste the code instead".into());
+    // The one Tauri plugin the UI calls is the camera scanner; a browser
+    // has its own camera, behind the same command names.
+    if let Some(operation) = command.strip_prefix("plugin:barcode-scanner|") {
+        return scan::answer(operation).await;
     }
     let commands = COMMANDS.with(Rc::clone);
     commands.dispatch(command, args).await
