@@ -63,9 +63,13 @@ wasm32-only.
 
 ## Testing
 
-The command layer and UI have no automated tests — everything that decides is
-in `zink-client`/`zink-protocol`, which the CLI e2e suite covers
-(`crates/zink-cli/tests/`). Manual acceptance runs per slice are recorded in
+Nearly everything that decides is in `zink-client`/`zink-protocol`, which the
+CLI e2e suite covers (`crates/zink-cli/tests/`). On top of that: the command
+layer has a few native tests (`cd commands && cargo test`); the web shell's
+browser-only parts (camera scanning, invite links) have tests that run in
+headless Chromium (`cd ui && cargo test --target wasm32-unknown-unknown
+--features web`, both run by `web/smoke/run.sh`); and `web/e2e/run.sh` drives
+the built web app through setup, chat, install and update. Manual acceptance runs per slice are recorded in
 `docs/projects/1-mvp/build-plan.md`. Two desktop instances on one machine need
 distinct app identifiers and `--no-watch` on the first, or they fight over the
 state dir.

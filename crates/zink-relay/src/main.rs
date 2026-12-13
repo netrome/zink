@@ -19,14 +19,17 @@
 //!
 //! ```text
 //! zink-relay [data-dir] [--port <udp-port>] [--relay-port <tcp-port>]
-//!            [--allow-list <file>] [--max-mailboxes <n>] [--blob-budget <MiB>]
+//!            [--public-url <url>] [--allow-list <file>]
+//!            [--max-mailboxes <n>] [--blob-budget <MiB>]
 //!            # defaults: ./zink-relay-data, ephemeral, ephemeral,
-//!            #           open, 128, 2048
+//!            #           http://<ip>:<relay-port>, open, 128, 2048
 //! ```
 //!
 //! A deployed relay wants a fixed `--port` and `--relay-port` so its
 //! printed spec survives restarts (the endpoint key already does, via
-//! `relay.key`).
+//! `relay.key`). One that browsers should reach also wants `--public-url`:
+//! the `https://` address a reverse proxy gives its relay server, which
+//! the printed spec then names (project 11).
 //!
 //! **Bounded on purpose (R1/R2).** Both stores have a ceiling and the binary
 //! prints their sum on every start: mailboxes by admission policy + a
@@ -39,7 +42,8 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 use iroh::endpoint::presets;
-use iroh::{Endpoint, SecretKey};
+use iroh::{Endpoint, EndpointId, RelayUrl, SecretKey};
+use iroh_relay::defaults::DEFAULT_RELAY_QUIC_PORT;
 use iroh_relay::server::{QuicConfig, RelayConfig, Server, ServerConfig};
 use zink_relay::admission::{AllowListFile, OpenToAll};
 use zink_relay::blobs::{BlobCacheConfig, DEFAULT_BLOB_BUDGET_BYTES, fs_blob_cache};
@@ -50,8 +54,8 @@ use zink_relay::net::{home_on_embedded_relay, spawn_relay_router};
 use zink_relay::store::{DEFAULT_MAILBOX_MAX_BYTES, DEFAULT_MAX_MAILBOXES};
 
 const USAGE: &str = "usage: zink-relay [data-dir] [--port <udp-port>] [--relay-port <tcp-port>]
-                   [--allow-list <file>] [--max-mailboxes <n>]
-                   [--blob-budget <MiB>]
+                   [--public-url <url>] [--allow-list <file>]
+                   [--max-mailboxes <n>] [--blob-budget <MiB>]
 
   data-dir          where mailboxes, the blob cache, and the relay's identity
                     key live (default: ./zink-relay-data)
@@ -62,6 +66,14 @@ const USAGE: &str = "usage: zink-relay [data-dir] [--port <udp-port>] [--relay-p
                     peer rendezvous/holepunch coordination; clients home to
                     it. QUIC address discovery is served on the same port
                     number over UDP — open both (default: ephemeral)
+  --public-url <url>
+                    the address clients reach the relay server at, when it is
+                    not http://<ip>:<relay-port>: the https:// one a reverse
+                    proxy gives it, which a browser client needs. Printed in
+                    the relay spec and its QR. Clients look for QUIC address
+                    discovery on UDP at this URL's port, or 7842 if it names
+                    none — so run with --relay-port 7842, or forward that
+                    UDP port to --relay-port
   --allow-list <file>
                     only these keys may register a mailbox — one hex key per
                     line, '#' comments; re-read per registration, so adding a
@@ -97,6 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         data_dir,
         port,
         relay_port,
+        public_url,
         allow_list,
         max_mailboxes,
         blob_budget,
@@ -132,9 +145,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // relay-lifecycle): phones add this relay by camera, and the block
     // lands in journalctl, so a deployed service shows it once per boot.
     for sock in endpoint.addr().ip_addrs() {
-        // A URL host must bracket IPv6 literals ([::1]:4456, not ::1:4456).
-        let url_host = std::net::SocketAddr::new(sock.ip(), relay_http_port);
-        let spec = format!("{}@{sock}#http://{url_host}", endpoint.id());
+        let spec = relay_spec(endpoint.id(), *sock, relay_http_port, public_url.as_ref());
         println!("  relay spec: {spec}");
         let payload = format!("{}{spec}", zink_protocol::RelayEntry::QR_PREFIX);
         match qrcode::QrCode::new(payload.as_bytes()) {
@@ -146,6 +157,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
     println!("  QAD: udp/{relay_http_port} (self-signed TLS)");
+    // Clients derive the QAD port from the relay URL, so a public URL can
+    // point them at a port this relay is not answering on.
+    if let Some(expected) = public_url.as_ref().map(qad_port_clients_expect)
+        && expected != relay_http_port
+    {
+        println!(
+            "  ⚠ clients given the public URL look for QAD on udp/{expected}: \
+             forward it to udp/{relay_http_port}, or run with --relay-port {expected}"
+        );
+    }
 
     let mailboxes = FsMailboxStore::new(data_dir.join("mailboxes"));
     let blob_config = BlobCacheConfig {
@@ -209,6 +230,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     Ok(())
 }
 
+/// What users paste or scan to use this relay: the mailbox's dial string
+/// and the URL of the relay server beside it. That URL is the operator's
+/// `public_url` when they gave one, else plain HTTP at this address.
+fn relay_spec(
+    id: EndpointId,
+    mailbox: std::net::SocketAddr,
+    relay_http_port: u16,
+    public_url: Option<&RelayUrl>,
+) -> String {
+    match public_url {
+        // Bare, as the operator would write it: the URL prints its root
+        // path, and a spec is read and typed by people.
+        Some(url) => format!("{id}@{mailbox}#{}", url.as_str().trim_end_matches('/')),
+        // A URL host must bracket IPv6 literals ([::1]:4456, not ::1:4456).
+        None => format!(
+            "{id}@{mailbox}#http://{}",
+            std::net::SocketAddr::new(mailbox.ip(), relay_http_port)
+        ),
+    }
+}
+
+/// The UDP port a client homed on `url` looks for QAD at: the URL's own
+/// port, or iroh's default when it names none (the same-port convention,
+/// zink-client's `relay_config`).
+fn qad_port_clients_expect(url: &RelayUrl) -> u16 {
+    url.port().unwrap_or(DEFAULT_RELAY_QUIC_PORT)
+}
+
 /// Spawn the embedded iroh relay server: HTTP relaying on TCP + QAD on UDP,
 /// both at the same port number (clients derive the QAD port from the relay
 /// URL, so the two must agree). An ephemeral port is picked here rather than
@@ -267,6 +316,8 @@ struct Args {
     data_dir: PathBuf,
     port: Option<u16>,
     relay_port: Option<u16>,
+    /// `None` = the relay server is reached at `http://<ip>:<relay-port>`.
+    public_url: Option<RelayUrl>,
     /// `None` = open to any key (still capped by `max_mailboxes`).
     allow_list: Option<AllowListFile>,
     max_mailboxes: usize,
@@ -284,6 +335,7 @@ fn parse_args() -> Args {
     let mut data_dir = None;
     let mut port = None;
     let mut relay_port = None;
+    let mut public_url = None;
     let mut allow_list = None;
     let mut max_mailboxes = DEFAULT_MAX_MAILBOXES;
     let mut blob_budget = DEFAULT_BLOB_BUDGET_BYTES;
@@ -314,6 +366,15 @@ fn parse_args() -> Args {
                 match value.parse() {
                     Ok(value) => relay_port = Some(value),
                     Err(e) => bad(&format!("--relay-port: {e}")),
+                }
+            }
+            "--public-url" => {
+                let Some(value) = args.next() else {
+                    bad("missing value for --public-url");
+                };
+                match parse_public_url(&value) {
+                    Ok(url) => public_url = Some(url),
+                    Err(e) => bad(&format!("--public-url: {e}")),
                 }
             }
             "--allow-list" => {
@@ -351,10 +412,26 @@ fn parse_args() -> Args {
         data_dir: data_dir.unwrap_or_else(|| PathBuf::from("./zink-relay-data")),
         port,
         relay_port,
+        public_url,
         allow_list,
         max_mailboxes,
         blob_budget,
     }
+}
+
+/// An `http(s)://` URL with nothing after the host: clients join the relay
+/// server's paths onto it, and a fragment would end the spec early.
+fn parse_public_url(value: &str) -> Result<RelayUrl, String> {
+    let url: RelayUrl = value.parse().map_err(|e| format!("{value}: {e}"))?;
+    if !matches!(url.scheme(), "https" | "http") {
+        return Err(format!("{value}: must start with https:// or http://"));
+    }
+    if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+        return Err(format!(
+            "{value}: must be a bare address, like https://relay.example"
+        ));
+    }
+    Ok(url)
 }
 
 /// Logs to stderr, off unless `RUST_LOG` is set (default `warn` so real
@@ -405,5 +482,79 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(not(unix))]
     {
         std::fs::write(path, bytes)
+    }
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    fn id() -> EndpointId {
+        SecretKey::from_bytes(&[7; 32]).public()
+    }
+
+    #[test]
+    fn relay_spec__should_name_plain_http_at_the_mailbox_address_by_default() {
+        // Given
+        let mailbox = "203.0.113.9:4400".parse().unwrap();
+
+        // When
+        let spec = relay_spec(id(), mailbox, 4401, None);
+
+        // Then
+        assert_eq!(
+            spec,
+            format!("{}@203.0.113.9:4400#http://203.0.113.9:4401", id())
+        );
+    }
+
+    #[test]
+    fn relay_spec__should_name_the_public_url_when_given_one() {
+        // Given
+        let mailbox = "203.0.113.9:4400".parse().unwrap();
+        let public_url = parse_public_url("https://relay.example").unwrap();
+
+        // When
+        let spec = relay_spec(id(), mailbox, 4401, Some(&public_url));
+
+        // Then: a spec clients parse back to the same two parts
+        assert_eq!(
+            spec,
+            format!("{}@203.0.113.9:4400#https://relay.example", id())
+        );
+        let entry = zink_protocol::RelayEntry::from_spec(&spec);
+        assert_eq!(entry.relay_url.as_deref(), Some("https://relay.example"));
+    }
+
+    #[test]
+    fn parse_public_url__should_refuse_what_clients_could_not_home_on() {
+        // Given
+        let urls = [
+            "relay.example",
+            "ftp://relay.example",
+            "https://relay.example/zink",
+            "https://relay.example/?a=b",
+            "https://relay.example/#x",
+        ];
+
+        // When
+        let parsed = urls.map(|url| parse_public_url(url).is_ok());
+
+        // Then
+        assert_eq!(parsed, [false; 5]);
+    }
+
+    #[test]
+    fn qad_port_clients_expect__should_follow_the_url_then_irohs_default() {
+        // Given
+        let bare = parse_public_url("https://relay.example").unwrap();
+        let ported = parse_public_url("http://203.0.113.9:4401").unwrap();
+
+        // When
+        let ports = [&bare, &ported].map(qad_port_clients_expect);
+
+        // Then
+        assert_eq!(ports, [7842, 4401]);
     }
 }

@@ -13,7 +13,7 @@ shows its notifications, picks up a new deploy on the launch after it has
 downloaded, and starts with the host gone. Last, a second tab must refuse
 to run. Driven over WebDriver; run by web/e2e/run.sh.
 
-<work-dir> holds `app/`, the directory the app is served from, and
+<work-dir> holds `host/app/`, the directory the app is served from, and
 `app-host.pid`, the server's process id.
 
 usage: chat.py <chromedriver-url> <app-url> <relay-spec> <work-dir> <closed-relay-spec>
@@ -35,7 +35,7 @@ DRIVER, APP, RELAY, WORK, CLOSED_RELAY = sys.argv[1:6]
 # shows Chromium's test pattern, which holds no code.
 FAKE_CAMERA = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
 CAMERA_SIZE = (640, 480)
-APP_DIR = os.path.join(WORK, "app")
+APP_DIR = os.path.join(WORK, "host", "app")
 
 
 def webdriver(method, path, body=None):
@@ -192,6 +192,7 @@ class Browser:
             self.camera_must_be_off()
             self.click("use their relay")
             self.wait_for(f"{scan_friend} will be in your people")
+            self.must_show_own_key()
         self.click("finish setup")
         self.wait_for("you're all set")
         self.wait_for("ZINK:")
@@ -225,6 +226,17 @@ class Browser:
         """An invite link's code is gone from the address bar once read."""
         if self.js("return location.href") != APP:
             self.fail("kept the invite in its address: " + self.js("return location.href"))
+
+    def must_show_own_key(self):
+        """Turned away by a relay, a newcomer needs the key its operator
+        would have to let in."""
+        self.wait_for("its operator has this device's key")
+        shown = self.js(
+            "return [...document.querySelectorAll('#record-text')]"
+            ".some(e => /^[0-9a-f]{64}$/.test(e.innerText.trim()))"
+        )
+        if not shown:
+            self.fail("did not show its key after a relay refused it")
 
     def camera_must_be_off(self):
         self.wait_until(

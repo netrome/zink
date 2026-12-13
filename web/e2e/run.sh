@@ -37,9 +37,11 @@ target/debug/zink-relay "$work/closed" --port "$closed_port" --relay-port "$clos
   --allow-list "$work/nobody" >"$work/closed.log" 2>&1 &
 pids="$pids $!"
 # A copy of the bundle, as a host would hold it: the run deploys a new
-# version into it, and then takes the host away.
-cp -r app/dist-web "$work/app"
-(cd "$work/app" && exec python3 -m http.server "$app_port" --bind 127.0.0.1 >/dev/null 2>&1) &
+# version into it, and then takes the host away. Served from a sub-path,
+# which a bundle that named its files from the host's root would not survive.
+mkdir "$work/host"
+cp -r app/dist-web "$work/host/app"
+(cd "$work/host" && exec python3 -m http.server "$app_port" --bind 127.0.0.1 >/dev/null 2>&1) &
 pids="$pids $!"
 echo $! >"$work/app-host.pid"
 "${CHROMEDRIVER:-chromedriver}" --port="$driver_port" >"$work/driver.log" 2>&1 &
@@ -65,6 +67,6 @@ for _ in $(seq 1 100); do
 done
 
 # A dead mailbox socket: a browser has no UDP, so the relay URL is the route.
-python3 web/e2e/chat.py "http://127.0.0.1:$driver_port" "http://127.0.0.1:$app_port/" \
+python3 web/e2e/chat.py "http://127.0.0.1:$driver_port" "http://127.0.0.1:$app_port/app/" \
   "$id@203.0.113.9:1#http://127.0.0.1:$relay_port" "$work" \
   "$closed_id@203.0.113.9:1#http://127.0.0.1:$closed_relay_port"

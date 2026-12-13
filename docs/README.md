@@ -12,7 +12,7 @@ like this," and open a project only for the narrative of a specific effort.
 | [DESIGN-PHILOSOPHY.md](./DESIGN-PHILOSOPHY.md) | The *why*. Nine tenets — binding constraints every decision answers to. |
 | [SPEC.md](./SPEC.md) | The protocol: primitives, wire formats, §11 resolved decisions, §12 phasing. |
 | [STYLE.md](./STYLE.md) | Code conventions (ports/adapters, testing, error handling). |
-| [DEV-SETUP.md](./DEV-SETUP.md) | Toolchain setup — core, WASM, Android — and the relay deploy. |
+| [DEV-SETUP.md](./DEV-SETUP.md) | Toolchain setup — core, WASM, Android — the relay deploy, and hosting the web app. |
 
 Governance for how we work lives in the repo-root [AGENTS.md](../AGENTS.md)
 (symlinked as `CLAUDE.md`).

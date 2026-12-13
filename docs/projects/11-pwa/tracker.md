@@ -453,17 +453,46 @@ The work is mostly plumbing:
   arrives by link gets the inviter as a contact at finish with no way to
   decline short of abandoning setup, the same as after scanning a friend's
   code there.
-- **S11 · Hosting guide and live run.** The PWA bundle ships as a release
-  artifact, with a copy-paste guide for serving it from any HTTPS static
-  host. One example co-hosts it with a relay behind a single reverse
-  proxy, on separate hostnames or paths. The relay half of the guide
-  covers WebSocket upgrade through the proxy and the address-discovery
-  port (a `relay_url` with no explicit port means clients expect it on
-  UDP 7842), and notes that an allow-listed relay needs each invited
-  friend's key added. The live run starts from an invite link sent by the
-  Android app, then a browser ↔ Android conversation, text and
-  image, through the home relay, including a pairing of browser and phone
-  as sibling devices.
+- **S11 · Hosting guide and live run.** Built 2026-12-13; the live run
+  is open.
+  - [x] `zink-relay --public-url <url>`: the relay spec and its QR name
+    that URL instead of `http://<ip>:<relay-port>`, so a proxied relay's
+    spec no longer needs editing by hand. A bare `http(s)://` address
+    only. When clients given the URL would look for address discovery on
+    a UDP port the relay is not answering on, startup says so and names
+    both ports.
+  - [x] The hosting guide is DEV-SETUP §6: the bundle as a release
+    tarball, the relay's flags and ports, a Caddy config with app and
+    relay on one hostname (the app under `/app/`) and one with a hostname
+    each, two `curl` checks, and the allow-list note.
+  - [x] The bundle works from a sub-path: the tab icon was the one file
+    asked for from the host's root. The end-to-end run now serves the app
+    from `/app/`.
+  - [x] A newcomer whom a relay turned away is shown this device's key on
+    the relay step. Without it the allow-list note could not be followed:
+    the key was only on the Me screen, which setup comes before.
+  - [x] Tests: the spec with and without a public URL, what the flag
+    refuses, the discovery port clients derive (relay binary). Once, by
+    hand: the guide's one-hostname Caddy config on loopback, the relay
+    started with `--public-url`, and the end-to-end run through it with
+    the spec the relay printed, as far as the invite-link checks.
+  - [ ] **Live run** (a real phone, a real host):
+    - [ ] The app served over HTTPS per the guide; the relay restarted
+      with `--public-url`.
+    - [ ] An invite link copied from the Android app (its web app address
+      set on the Me screen) opens the web app on another device, which
+      sets up on the inviter's relay.
+    - [ ] Browser ↔ Android, text and image, both directions.
+    - [ ] Browser and phone paired as sibling devices.
+    - [ ] Camera scan in a phone browser (S7).
+    - [ ] Installed to a home screen: icon, splash, status bar colour,
+      and a notification on Android (S8).
+    - [ ] A long conversation opens without a visible wait on the phone
+      (S2 measured 269 ms for 2000 messages on a desktop).
+
+  Not done here: no release exists yet with the tarball attached; the
+  guide has the two commands. Not tried: forwarding 7842/udp to a relay
+  kept on its old port, and any proxy other than Caddy.
 
 ## Docs this will touch
 

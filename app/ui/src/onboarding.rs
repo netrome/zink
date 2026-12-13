@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use zink_app_dto::{
-    AddPreview, MailboxAnswers, QrPayload, RELAY_QR_PREFIX, RelayOffer, is_contact_code,
+    AddPreview, AppState, MailboxAnswers, QrPayload, RELAY_QR_PREFIX, RelayOffer, is_contact_code,
 };
 
 use crate::{NoArgs, image, invoke};
@@ -42,6 +42,7 @@ impl Friend {
 
 #[component]
 pub(crate) fn OnboardingView(
+    state: RwSignal<Option<AppState>>,
     /// A friend's code that arrived by invite link (S10): taken as if it
     /// had been scanned on the relay step.
     invite: RwSignal<Option<String>>,
@@ -61,6 +62,10 @@ pub(crate) fn OnboardingView(
     let friend = RwSignal::new(None::<Friend>);
     // True while the friend's relays are being asked for a mailbox.
     let asking = RwSignal::new(false);
+    // Whether a relay asked for a mailbox said no. Its operator can only
+    // change that knowing this device's key, which no other setup step
+    // shows.
+    let turned_away = RwSignal::new(false);
     // The name the friend was added under, for the last step.
     let added = RwSignal::new(None::<String>);
 
@@ -156,6 +161,7 @@ pub(crate) fn OnboardingView(
                         stage_relay(spec);
                     }
                     if !answers.declined.is_empty() {
+                        turned_away.set(true);
                         err(answers.declined.join("; "));
                     }
                     friend.update(|friend| {
@@ -392,6 +398,18 @@ pub(crate) fn OnboardingView(
                                     }
                                         .into_any()
                                 })
+                        }}
+                        {move || {
+                            let key = state.get().filter(|_| turned_away.get())?.my_key;
+                            Some(
+                                view! {
+                                    <div class="dim">
+                                        "a relay that turned you away can let you in once \
+                                         its operator has this device's key:"
+                                    </div>
+                                    <div id="record-text">{key.0}</div>
+                                },
+                            )
                         }}
                         {move || {
                             relays

@@ -78,10 +78,10 @@ in headless Chromium — the IndexedDB store against the store contract, and two
 wasm clients through the relay. Add `-- --nocapture` to see its timings.
 
 The web app itself: `./app/ui/build-web.sh` builds the static bundle into
-`app/dist-web/`; serve that directory with any static file server. A deploy
-is replacing the directory's contents: `sw.js` carries a hash of the bundle,
-so browsers that have the app pick the new one up on their own (it takes over
-on the launch after it has downloaded).
+`app/dist-web/`; serve that directory with any static file server (§6 for a
+public one). A deploy is replacing the directory's contents: `sw.js` carries
+a hash of the bundle, so browsers that have the app pick the new one up on
+their own (it takes over on the launch after it has downloaded).
 `./web/e2e/run.sh` builds it and drives headless browsers through setup,
 a camera scan of a contact code (a video file stands in for the camera), a
 chat against a local relay, a setup from an invite link, then a redeploy and a launch with the host gone
@@ -373,7 +373,7 @@ Without it (the normal case), the release build emits
 ## 5. Deploying the relay
 
 On any Linux server with a public IP — no domain, TLS, or root needed
-(one `sudo` for lingering aside):
+(one `sudo` for lingering aside). Browser clients need more: §6.
 
 ```sh
 cargo build --release -p zink-relay
@@ -448,3 +448,86 @@ journalctl --user -u zink-relay -n 5   # the running relay logs its version
   SPEC §8's deferred capability grant, not a bigger cap. Reaching it needs
   their device key *and* their relay's dial string — i.e. their QR — so
   there is no internet-scannable surface today.
+
+## 6. Hosting the web app
+
+Two things on the public internet: a static file host with HTTPS for the
+app, and a relay whose relay server answers at an `https://` URL. Whoever
+hosts the app is trusted with its code (ADR 0005).
+
+**The bundle.** Build it, or take it from a release:
+
+```sh
+./app/ui/build-web.sh                                   # → app/dist-web/
+tar -czf "zink-web-$VERSION.tar.gz" -C app/dist-web .   # the release artifact
+gh release upload "v$VERSION" "zink-web-$VERSION.tar.gz"
+```
+
+```sh
+sudo mkdir -p /srv/zink-web
+sudo tar -xzf "zink-web-$VERSION.tar.gz" -C /srv/zink-web
+```
+
+Any static host will do, at a hostname's root or under a path. To update,
+replace the directory's contents: browsers that have the app fetch the new
+one on their next launch and run it from the launch after.
+
+**The relay.** Give it the URL the proxy will answer at, and the relay
+port iroh clients expect when a URL names none:
+
+```sh
+zink-relay ~/zink-relay-data --port 4400 --relay-port 7842 \
+  --public-url https://zink.example
+```
+
+Open 443/tcp, 4400/udp and 7842/udp. The `relay spec:` it prints now names
+the `https://` URL; that spec (or its QR) is what users add.
+
+⚠️ Moving a running relay to another `--relay-port` breaks the
+`http://<ip>:<port>` URL in specs already handed out. To keep the old port,
+forward 7842/udp to it instead.
+
+**The proxy** (Caddy), one hostname for both — the app under `/app/`,
+everything else to the relay:
+
+```
+zink.example {
+	redir /app /app/
+	handle_path /app/* {
+		root * /srv/zink-web
+		file_server
+	}
+	handle {
+		reverse_proxy 127.0.0.1:7842
+	}
+}
+```
+
+Or a hostname each:
+
+```
+app.zink.example {
+	root * /srv/zink-web
+	file_server
+}
+relay.zink.example {
+	reverse_proxy 127.0.0.1:7842
+}
+```
+
+Another proxy must pass WebSocket upgrades through to the relay (the
+`Upgrade` and `Connection` headers); Caddy does without being told.
+
+**Check it:**
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://zink.example/ping   # 200: the relay, through the proxy
+curl -s -o /dev/null -w '%{http_code}\n' https://zink.example/app/   # 200: the app
+```
+
+Then open `https://zink.example/app/`, set up with the relay spec, and send
+a friend the invite link from the Me screen.
+
+**With `--allow-list`,** an invited friend is refused until their key is in
+the file. Setup shows them the key when that happens; append it (§5) and
+have them scan or paste your code again.

@@ -259,6 +259,7 @@ fn App() -> impl IntoView {
             if onboarding.get() {
                 return view! {
                     <OnboardingView
+                        state=state
                         invite=invite
                         reload=load_state
                         on_done=finish_onboarding
