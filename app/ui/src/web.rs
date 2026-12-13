@@ -15,7 +15,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Notification, NotificationOptions, NotificationPermission};
+use web_sys::{Notification, NotificationPermission};
 use zink_app_commands::{Commands, Emit, Locate, Notify};
 use zink_client::browser_keystore::{self, Persistence};
 
@@ -33,6 +33,25 @@ thread_local! {
     static COMMANDS: Rc<Commands<WebEdge>> = Rc::new(Commands::new(WebEdge));
     /// What the UI registered for `new-messages` (`invoke::on_event`).
     static ON_NEW_MESSAGES: RefCell<Vec<Handler>> = RefCell::default();
+}
+
+/// The page's side of the service worker, which keeps the app startable
+/// offline and shows its notifications (`app/web/sw.js`).
+mod boot {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen(module = "/src/web/boot.js")]
+    extern "C" {
+        pub async fn use_latest_version();
+        pub fn notify(title: &str, body: &str) -> js_sys::Promise;
+    }
+}
+
+/// Make sure this page runs the newest version of the app the browser has
+/// downloaded. If a newer one was waiting, the page reloads into it and
+/// this does not return; call it before anything else starts.
+pub async fn use_latest_version() {
+    boot::use_latest_version().await;
 }
 
 /// Run a command by name, in-process. Arguments and result cross as JSON
@@ -79,11 +98,9 @@ impl Notify for WebEdge {
         if Notification::permission() != NotificationPermission::Granted {
             return;
         }
-        let options = NotificationOptions::new();
-        options.set_body(&body);
-        // Throws where page-created notifications are not allowed (Android
-        // Chrome wants a service worker's) — best-effort, like the port.
-        let _ = Notification::new_with_options(&title, &options);
+        // Best-effort, like the port: the script logs a failure and the
+        // promise it returns is let go.
+        let _ = boot::notify(&title, &body);
     }
 }
 

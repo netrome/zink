@@ -310,8 +310,6 @@ The work is mostly plumbing:
     ADR 0003 updated.
 
   Left for later slices or follow-ups:
-  - Page-created notifications throw on Android Chrome, which wants a
-    service worker to show them; they are dropped there until S8.
   - The dispatcher's route list and Tauri's forwarders are two lists of
     the same 44 names. Nothing ties them together but the end-to-end run.
   - Bundle size: no `wasm-opt` pass yet.
@@ -348,10 +346,44 @@ The work is mostly plumbing:
     angle, a dense code on a small screen). Needs the bundle on an HTTPS
     origin. If the bundled decoder is flaky there, use `BarcodeDetector`
     where present and the bundled one elsewhere.
-- **S8 · PWA packaging.** Manifest, icons, and a service worker that
-  caches the app shell, so the app works offline and is installable. A
-  new deploy must reach users: the worker activates a new version on the
-  next launch rather than serving the old shell indefinitely.
+- **S8 · PWA packaging.** ✅ 2026-12-13.
+  - [x] `app/web/`: the manifest (standalone, the Tauri app's icon at 192
+    and 512, also offered as maskable), the head lines the web build adds
+    to the shared `index.html`, and `sw.js`.
+  - [x] `app/ui/build-web.sh` writes the bundle's file list and a hash of
+    its contents into `sw.js`. Any change to any file is a new worker,
+    byte for byte; an unchanged build is the same worker.
+  - [x] The worker downloads a version whole (past the HTTP cache) into
+    its own cache, serves the app only from that copy, and deletes other
+    versions' copies once it is the one in use. Requests to other origins
+    are not touched.
+  - [x] Updates: a new version takes over **on the launch after it has
+    downloaded**, never under a running app. At start, before the
+    instance lock, the page asks a waiting worker to take over and
+    reloads into it (`app/ui/src/web/boot.js`, linked by wasm-bindgen).
+    So a deploy reaches a user on their second launch after it, sooner
+    only if the download finished while they were not looking.
+  - [x] Notifications go through the worker's registration, which is what
+    Android Chrome requires; a tap brings the app forward or opens it. A
+    browser without service workers still gets page notifications.
+  - [x] `web/e2e/run.sh` now serves a copy of the bundle and checks: the
+    worker holds every file; a notification asked for the app's way is
+    shown by the worker; after a redeploy the next launch still runs the
+    old version and the one after it the new, with the old copy gone; the
+    app starts and shows its chats with the host killed.
+  - [x] ADR 0005: installing does not pin the code — the host can still
+    replace it at any launch.
+
+  Not done here:
+  - No in-app "install me" button. Browsers offer installing on their
+    own (Chrome's menu and prompt, Safari's share sheet); the Me screen's
+    storage notice already says installing helps.
+  - Not seen on a phone: the installed look (icon, splash, status bar
+    colour) and Android notifications, which headless Chromium cannot
+    show. Part of the S11 live run.
+  - `index.html` asks for `/favicon.svg` from the host's root, so the
+    tab icon is missing when the app is served from a sub-path. Everything
+    else is relative.
 
 ### Phase C: in friends' hands
 

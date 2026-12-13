@@ -60,6 +60,13 @@ It is deliberately a weaker client, and four limits are part of the decision:
   role — it is a different party even when one person runs both. A
   content-security policy narrows what a compromised page can do and is a
   follow-up; it does not change who is trusted.
+- **Installed is not pinned.** The service worker keeps a copy of the app so it
+  starts offline, but the browser asks the host for a newer worker on every
+  launch, and a newer one takes over on the launch after it has downloaded. That
+  is how a fix reaches users, and it is also the host's standing ability to
+  change the code: installing to the home screen does not turn the host into a
+  one-time trust like an APK. The worker holds the app's files and shows its
+  notifications; keys, messages and relay connections stay in the page.
 - **One identity per origin.** IndexedDB is origin-scoped, so the same person on
   two hosts of the app is two devices, linked by the existing pairing flow. No
   new identity concept.

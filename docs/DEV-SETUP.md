@@ -78,10 +78,14 @@ in headless Chromium — the IndexedDB store against the store contract, and two
 wasm clients through the relay. Add `-- --nocapture` to see its timings.
 
 The web app itself: `./app/ui/build-web.sh` builds the static bundle into
-`app/dist-web/`; serve that directory with any static file server.
+`app/dist-web/`; serve that directory with any static file server. A deploy
+is replacing the directory's contents: `sw.js` carries a hash of the bundle,
+so browsers that have the app pick the new one up on their own (it takes over
+on the launch after it has downloaded).
 `./web/e2e/run.sh` builds it and drives two headless browsers through setup,
-a camera scan of a contact code (a video file stands in for the camera), and
-a chat against a local relay (needs `python3` as well).
+a camera scan of a contact code (a video file stands in for the camera), a
+chat against a local relay, then a redeploy and a launch with the host gone
+(needs `python3` as well).
 
 ## 3. Android (native phone client)
 

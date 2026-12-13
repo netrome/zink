@@ -2,15 +2,24 @@
 keys and stores) set up a profile on one relay, add each other, and exchange
 a message each way without a reload. Bob adds alice by pointing his camera
 at her code: Chromium plays a video file as the camera, and the file is a
-picture of the code alice's own page drew. Then one opens a second tab,
-which must refuse to run. Driven over WebDriver; run by web/e2e/run.sh.
+picture of the code alice's own page drew.
+
+Then the app as an installed thing: its service worker holds a copy of it,
+shows its notifications, picks up a new deploy on the launch after it has
+downloaded, and starts with the host gone. Last, a second tab must refuse
+to run. Driven over WebDriver; run by web/e2e/run.sh.
+
+<work-dir> holds `app/`, the directory the app is served from, and
+`app-host.pid`, the server's process id.
 
 usage: chat.py <chromedriver-url> <app-url> <relay-spec> <work-dir>
 """
 
 import base64
 import json
+import glob
 import os
+import signal
 import sys
 import time
 import urllib.error
@@ -22,6 +31,7 @@ DRIVER, APP, RELAY, WORK = sys.argv[1:5]
 # shows Chromium's test pattern, which holds no code.
 FAKE_CAMERA = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
 CAMERA_SIZE = (640, 480)
+APP_DIR = os.path.join(WORK, "app")
 
 
 def webdriver(method, path, body=None):
@@ -58,6 +68,28 @@ class Browser:
         """`script` reports its result by calling its last argument."""
         body = {"script": script, "args": list(args)}
         return webdriver("POST", f"/session/{self.session}/execute/async", body)
+
+    def awaited(self, expression):
+        """The value of a JavaScript expression, once any promise settles."""
+        return self.js_async(
+            "const done = arguments[arguments.length - 1];"
+            f"(async () => ({expression}))().then(done, e => done('threw: ' + e));"
+        )
+
+    def wait_until_awaited(self, expression, what, seconds=30):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if self.awaited(expression) is True:
+                return
+            time.sleep(0.2)
+        self.fail(what)
+
+    def reload(self):
+        webdriver("POST", f"/session/{self.session}/refresh", {})
+
+    def allow_notifications(self):
+        body = {"cmd": "Browser.grantPermissions", "params": {"permissions": ["notifications"]}}
+        webdriver("POST", f"/session/{self.session}/goog/cdp/execute", body)
 
     def text(self):
         return self.js("return document.body.innerText")
@@ -246,6 +278,71 @@ bob.fill("message", "hi alice, got it")
 bob.click("send")
 alice.wait_for("hi alice, got it")
 print("ok: a message each way, live")
+
+# Given: the app's service worker, holding a copy of every file in the bundle
+SHELL = "(await caches.keys()).filter(name => name.startsWith('zink-shell-'))"
+alice.wait_until_awaited(
+    "!!(await navigator.serviceWorker.getRegistration())?.active", "has no service worker"
+)
+held = alice.awaited(f"(await (await caches.open({SHELL}[0])).keys()).length")
+bundled = sum(len(files) for _, _, files in os.walk(APP_DIR)) - 1  # all but sw.js
+if held != bundled:
+    alice.fail(f"holds {held} of the bundle's {bundled} files")
+
+# When: the page asks for a notification, as the app does on a new message
+alice.allow_notifications()
+boot = glob.glob(os.path.join(APP_DIR, "pkg/snippets/*/src/web/boot.js"))[0]
+boot = os.path.relpath(boot, APP_DIR)
+shown = alice.awaited(
+    f"(await (await import('./{boot}')).notify('bob', 'a new message'),"
+    " (await (await navigator.serviceWorker.getRegistration()).getNotifications())"
+    ".map(n => n.title + ': ' + n.body))"
+)
+
+# Then: the service worker shows it
+if shown != ["bob: a new message"]:
+    alice.fail(f"showed {shown!r} for a notification")
+print("ok: the service worker holds the app and shows its notifications")
+
+# When: a new version is deployed, and alice launches twice
+deploy = {"index.html": ("<title>zink</title>", "<title>zink, redeployed</title>")}
+with open(os.path.join(APP_DIR, "sw.js")) as worker:
+    version = worker.read().split('VERSION = "')[1].split('"')[0]
+deploy["sw.js"] = (version, "redeployed")
+for name, (old, new) in deploy.items():
+    path = os.path.join(APP_DIR, name)
+    with open(path) as file:
+        text = file.read()
+    with open(path, "w") as file:
+        file.write(text.replace(old, new))
+alice.reload()
+alice.wait_for("+ new chat")
+first_launch = alice.js("return document.title")
+alice.wait_until_awaited(
+    "!!(await navigator.serviceWorker.getRegistration())?.waiting",
+    "never downloaded the new version",
+)
+alice.reload()
+alice.wait_for("+ new chat")
+
+# Then: the first runs the version she had, the second the new one, alone
+if first_launch != "zink":
+    alice.fail(f"switched versions mid-download (title {first_launch!r})")
+alice.wait_until("return document.title === 'zink, redeployed'", "still runs the old version")
+if alice.awaited(SHELL) != ["zink-shell-redeployed"]:
+    alice.fail(f"kept old copies of the app: {alice.awaited(SHELL)!r}")
+print("ok: a new deploy took over on the launch after it downloaded")
+
+# When: the app's host goes away, and alice launches again
+with open(os.path.join(WORK, "app-host.pid")) as pid:
+    os.kill(int(pid.read()), signal.SIGTERM)
+time.sleep(0.5)
+alice.reload()
+
+# Then: the app starts from its own copy, with her chat in it
+alice.wait_for("+ new chat")
+alice.wait_for("hi alice, got it")
+print("ok: the app started with its host gone")
 
 # And: a second tab on the same profile refuses to run
 alice.open_second_tab()

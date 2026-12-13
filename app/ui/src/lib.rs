@@ -34,8 +34,10 @@ pub fn start() {
     leptos::mount::mount_to_body(App);
 }
 
-/// In a browser the app first has to be the only instance in its origin:
-/// the lock is taken before anything opens a client or creates a key.
+/// In a browser the app first settles which version of itself runs (a
+/// newer download takes over here, by a reload, and never later), then has
+/// to be the only instance in its origin: the lock is taken before
+/// anything opens a client or creates a key.
 #[cfg(feature = "web")]
 // Not the start function under test: the scanner's browser tests load this
 // module too, and must not get an app mounted over them.
@@ -44,6 +46,7 @@ pub fn start() {
     // Not leptos' `spawn_local`: its executor exists only once something
     // is mounted, which is what this is deciding.
     wasm_bindgen_futures::spawn_local(async {
+        web::use_latest_version().await;
         if web::hold_instance_lock().await {
             leptos::mount::mount_to_body(App);
         } else {

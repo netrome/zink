@@ -28,8 +28,12 @@ driver_port=$((port + 3))
 target/debug/zink-relay "$work/relay" --port "$port" --relay-port "$relay_port" \
   >"$work/relay.log" 2>&1 &
 pids="$pids $!"
-(cd app/dist-web && exec python3 -m http.server "$app_port" --bind 127.0.0.1 >/dev/null 2>&1) &
+# A copy of the bundle, as a host would hold it: the run deploys a new
+# version into it, and then takes the host away.
+cp -r app/dist-web "$work/app"
+(cd "$work/app" && exec python3 -m http.server "$app_port" --bind 127.0.0.1 >/dev/null 2>&1) &
 pids="$pids $!"
+echo $! >"$work/app-host.pid"
 "${CHROMEDRIVER:-chromedriver}" --port="$driver_port" >"$work/driver.log" 2>&1 &
 pids="$pids $!"
 
