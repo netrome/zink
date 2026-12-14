@@ -22,6 +22,7 @@ Start a new effort as the next number: `docs/projects/N-name/`.
 | 9 | Storage port — state I/O joins time and transport | ✅ complete (2026-11-05) | [9-storage-port/tracker.md](./9-storage-port/tracker.md) |
 | 10 | Direct blob delivery — referent before reference, then blobs peer-to-peer | 🚧 in progress (scoped 2026-10-17) | [10-direct-blob-delivery/tracker.md](./10-direct-blob-delivery/tracker.md) |
 | 11 | PWA — the browser client, as a second shell over the same core | ✅ complete (2026-12-13) | [11-pwa/tracker.md](./11-pwa/tracker.md) |
+| 12 | Invite fast path — from link to chat in one screen | 💡 proposed (2026-12-14) | [12-invite-fast-path/tracker.md](./12-invite-fast-path/tracker.md) |
 
 *Projects 1–2 closed the same day; project 2 ran parallel to the tail of
 project 1. Projects 3–4 are the post-MVP engineering-excellence iterations:
