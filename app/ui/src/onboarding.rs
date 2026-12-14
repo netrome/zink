@@ -15,8 +15,14 @@ use crate::{NoArgs, image, invoke};
 /// rarely has a relay of their own, but the friend who invited them does,
 /// and the friend's code names it. Using it is offered, never assumed, and
 /// the friend becomes the first contact either way.
+///
+/// A newcomer who arrived by **invite link** gets all of that on one screen
+/// (project 12): a name, and **join**, with the friend's relays named
+/// beneath it. Join is the confirmation; the full steps stay one tap away.
 #[derive(Clone, Copy, PartialEq)]
 enum OnboardStep {
+    /// The invite's one screen. Blank until the invite has been read.
+    Join,
     Identity,
     Relay,
     Code,
@@ -43,14 +49,20 @@ impl Friend {
 #[component]
 pub(crate) fn OnboardingView(
     state: RwSignal<Option<AppState>>,
-    /// A friend's code that arrived by invite link (S10): taken as if it
-    /// had been scanned on the relay step.
+    /// A friend's code that arrived by invite link (S10).
     invite: RwSignal<Option<String>>,
     reload: impl Fn() + Copy + Send + 'static,
     on_done: impl Fn() + Copy + Send + 'static,
+    /// Setup ended by joining a friend, named as they were added: the next
+    /// thing to do is write to them.
+    on_joined: impl Fn(String) + Copy + Send + 'static,
     err: impl Fn(String) + Copy + Send + 'static,
 ) -> impl IntoView {
-    let step = RwSignal::new(OnboardStep::Identity);
+    let step = RwSignal::new(if invite.with_untracked(Option::is_some) {
+        OnboardStep::Join
+    } else {
+        OnboardStep::Identity
+    });
     let name = RwSignal::new(String::new());
     // The S1 split, asked as two calm questions: the name is the person,
     // the device label the device ("phone", "laptop") — optional.
@@ -112,8 +124,10 @@ pub(crate) fn OnboardingView(
         });
     };
     // A friend's code: look at it (nothing is stored yet — there is no
-    // profile to store against) and put its relays on offer.
-    let take_friend = move |payload: String| {
+    // profile to store against) and put its relays on offer. One that came
+    // by link and names a relay gets the one-screen join, unless setup is
+    // already past its first step.
+    let take_friend = move |payload: String, by_link: bool| {
         spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
@@ -121,20 +135,35 @@ pub(crate) fn OnboardingView(
             }
             let args = Args { payload: &payload };
             match invoke::invoke::<AddPreview>("preview_contact", &args).await {
-                Ok(preview) => friend.set(Some(Friend {
-                    payload,
-                    name: preview.name,
-                    answered: preview.adoptable_relays.is_empty(),
-                    offers: preview.adoptable_relays,
-                })),
-                Err(e) => err(e),
+                Ok(preview) => {
+                    let has_relay = !preview.adoptable_relays.is_empty();
+                    friend.set(Some(Friend {
+                        payload,
+                        name: preview.name,
+                        answered: !has_relay,
+                        offers: preview.adoptable_relays,
+                    }));
+                    if step.get_untracked() != OnboardStep::Relay {
+                        step.set(if by_link && has_relay {
+                            OnboardStep::Join
+                        } else {
+                            OnboardStep::Identity
+                        });
+                    }
+                }
+                Err(e) => {
+                    if step.get_untracked() == OnboardStep::Join {
+                        step.set(OnboardStep::Identity);
+                    }
+                    err(e);
+                }
             }
         });
     };
     Effect::new(move |_| {
         if let Some(code) = invite.get() {
             invite.set(None);
-            take_friend(code);
+            take_friend(code, true);
         }
     });
     // The confirmed adoption: ask their relays for a mailbox, and stage the
@@ -184,7 +213,7 @@ pub(crate) fn OnboardingView(
     let add_code = move |_| {
         let code = new_relay.get_untracked();
         if is_contact_code(&code) {
-            take_friend(code);
+            take_friend(code, false);
         } else {
             stage_relay(&code);
         }
@@ -234,7 +263,9 @@ pub(crate) fn OnboardingView(
                 Ok(scanned) if scanned.content.trim().starts_with(RELAY_QR_PREFIX) => {
                     stage_relay(&scanned.content);
                 }
-                Ok(scanned) if is_contact_code(&scanned.content) => take_friend(scanned.content),
+                Ok(scanned) if is_contact_code(&scanned.content) => {
+                    take_friend(scanned.content, false)
+                }
                 Ok(_) => err("that's not a zink code".into()),
                 Err(e) => crate::scan_failed(err, e),
             }
@@ -262,33 +293,12 @@ pub(crate) fn OnboardingView(
         let device_label = device_label.get_untracked();
         let friend = friend.get_untracked();
         spawn_local(async move {
-            #[derive(Serialize)]
-            struct Args<'a> {
-                name: &'a str,
-                relays: &'a [String],
-                device_label: &'a str,
-            }
-            let args = Args {
-                name: &name,
-                relays: &relays,
-                device_label: &device_label,
-            };
-            match invoke::invoke::<QrPayload>("set_profile", &args).await {
-                Ok(payload) => {
-                    // The friend whose code started this is the first
-                    // contact, whatever became of their relay.
-                    if let Some(friend) = friend {
-                        #[derive(Serialize)]
-                        struct Add<'a> {
-                            payload: &'a str,
-                        }
-                        let add = Add {
-                            payload: &friend.payload,
-                        };
-                        match invoke::invoke::<String>("add_contact", &add).await {
-                            Ok(petname) => added.set(Some(petname)),
-                            Err(e) => err(e),
-                        }
+            match save(&name, &relays, &device_label, friend.as_ref()).await {
+                Ok((payload, first_contact)) => {
+                    match first_contact {
+                        Some(Ok(petname)) => added.set(Some(petname)),
+                        Some(Err(e)) => err(e),
+                        None => {}
                     }
                     reload();
                     qr.set(Some(payload));
@@ -298,10 +308,105 @@ pub(crate) fn OnboardingView(
             }
         });
     };
+    // The invite's one tap: ask the friend's relays for a mailbox, and with
+    // at least one, save and go write to the friend. With none there is no
+    // relay to start on, so the full relay step takes over.
+    let joining = RwSignal::new(false);
+    let join = move |_| {
+        let name = name.get_untracked();
+        if name.trim().is_empty() {
+            return err("choose a name first".into());
+        }
+        let Some(given) = friend.get_untracked() else {
+            return;
+        };
+        joining.set(true);
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args<'a> {
+                payload: &'a str,
+            }
+            let args = Args {
+                payload: &given.payload,
+            };
+            let answers = invoke::invoke::<MailboxAnswers>("request_mailboxes", &args).await;
+            let answers = match answers {
+                Ok(answers) => answers,
+                Err(e) => {
+                    joining.set(false);
+                    return err(e);
+                }
+            };
+            for spec in &answers.granted {
+                stage_relay(spec);
+            }
+            friend.update(|friend| {
+                if let Some(friend) = friend {
+                    friend.answered = true;
+                }
+            });
+            if !answers.declined.is_empty() {
+                turned_away.set(true);
+                err(answers.declined.join("; "));
+            }
+            if answers.granted.is_empty() {
+                joining.set(false);
+                return step.set(OnboardStep::Relay);
+            }
+            let saved = save(&name, &relays.get_untracked(), "", Some(&given)).await;
+            joining.set(false);
+            match saved {
+                Ok((_, Some(Ok(petname)))) => on_joined(petname),
+                Ok((_, Some(Err(e)))) => {
+                    err(e);
+                    on_done();
+                }
+                Ok((_, None)) => on_done(),
+                Err(e) => err(e),
+            }
+        });
+    };
 
     view! {
         <main>
             {move || match step.get() {
+                OnboardStep::Join => {
+                    let Some(given) = friend.get() else {
+                        return ().into_any();
+                    };
+                    let relays = given
+                        .offers
+                        .iter()
+                        .map(|offer| offer.label.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    view! {
+                        <h3>"welcome to zink"</h3>
+                        <div>{format!("{} invited you", given.label())}</div>
+                        <div class="dim">"what should people call you?"</div>
+                        <input
+                            placeholder="your name"
+                            prop:value=move || name.get()
+                            on:input=move |ev| name.set(event_target_value(&ev))
+                        />
+                        <button on:click=join disabled=move || joining.get()>
+                            {move || if joining.get() { "joining…" } else { "join" }}
+                        </button>
+                        <div class="dim">
+                            {format!(
+                                "your messages will be held at {relays}, as theirs are. \
+                                 whoever runs it decides who gets a mailbox there.",
+                            )}
+                        </div>
+                        <button
+                            class="secondary"
+                            on:click=move |_| step.set(OnboardStep::Identity)
+                        >
+                            "set up another way"
+                        </button>
+                    }
+                        .into_any()
+                }
                 OnboardStep::Identity => {
                     view! {
                         <h3>"welcome to zink"</h3>
@@ -496,4 +601,40 @@ pub(crate) fn OnboardingView(
             }}
         </main>
     }
+}
+
+/// Save the profile and, given the friend whose code started setup, add
+/// them as the first contact whatever became of their relays. Answers the
+/// new profile's code, and how adding the friend went: the name they were
+/// added under, or why they were not.
+async fn save(
+    name: &str,
+    relays: &[String],
+    device_label: &str,
+    friend: Option<&Friend>,
+) -> Result<(QrPayload, Option<Result<String, String>>), String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        name: &'a str,
+        relays: &'a [String],
+        device_label: &'a str,
+    }
+    let args = Args {
+        name,
+        relays,
+        device_label,
+    };
+    let code = invoke::invoke::<QrPayload>("set_profile", &args).await?;
+    let Some(friend) = friend else {
+        return Ok((code, None));
+    };
+    #[derive(Serialize)]
+    struct Add<'a> {
+        payload: &'a str,
+    }
+    let add = Add {
+        payload: &friend.payload,
+    };
+    let added = invoke::invoke::<String>("add_contact", &add).await;
+    Ok((code, Some(added)))
 }

@@ -1,8 +1,9 @@
 # Invite fast path: from link to chat in one screen
 
-> **Status: 💡 proposed (scoped 2026-12-14).** Trigger: a first-time user
-> opening an invite link faces three setup screens and about six actions
-> before she can write to the person who invited her.
+> **Status: ✅ done — closed 2026-12-14** (scoped the same day). Built and
+> run end to end. Trigger: a first-time user opening an invite link faced
+> three setup screens and about six actions before she could write to the
+> person who invited her.
 
 ## Goal
 
@@ -15,22 +16,31 @@ or the protocol. Existing links get the new flow.
 | Decision | Resolution |
 |---|---|
 | Where the shortcut lives | **In the client's flow, not in the link.** Any page can make a link, so a link must not be able to switch a prompt off. Every invite link gets the same flow. |
-| Relay adoption | Still a confirmed choice (project 11, S9), now confirmed by **join** with the relay named under it, instead of a separate question. **change** opens the full relay step. |
+| Relay adoption | Still a confirmed choice (project 11, S9), now confirmed by **join** with the relays named under it, instead of a separate question. **set up another way** opens the full steps. |
 | What is asked | The name only. Device label and photo stay on Me. |
 | Where it ends | In the chat with the inviter. The "your code" screen is skipped; the code is on Me. |
-| When a relay says no | Fall back to the full relay step with the refusal shown, as today. |
+| When relays say no | One mailbox is enough to join; a relay that refused is named in the status line. With none, the full relay step takes over, refusal and own key shown, as today. |
+
+The durable form of these is in
+[ui-design-system.md §3](../../design/ui-design-system.md).
 
 ## Slices
 
-- [ ] **S1 · One-screen join.** A new user with an invite sees: who invited
-  them, a name field, **join**, and "your messages will be held at
-  `<relay>` · change". Join asks the relays for a mailbox, saves the profile
-  and adds the inviter. A refusal, or an invite with no relays, lands on
-  the existing relay step. Setup without an invite is unchanged.
-- [ ] **S2 · Land in the chat.** After join, open the conversation with the
-  inviter, composer focused.
-- [ ] **S3 · Run it.** `web/e2e`: a fresh browser opens a link and sends a
-  first message. Then the deployed secret-santa link, by hand.
+- [x] **S1 · One-screen join.** 2026-12-14. A new user with an invite that
+  names a relay sees: who invited them, a name field, **join**, and "your
+  messages will be held at `<relays>`". Join asks the relays for a mailbox,
+  saves the profile and adds the inviter. Setup without an invite, or from
+  an invite that names no relay, is unchanged. UI only (`onboarding.rs`).
+- [x] **S2 · Land in the chat.** 2026-12-14. Join ends in a draft chat with
+  the inviter. A draft chat now starts with the cursor in the message box,
+  however it was opened: there is nothing on it to do but write.
+- [x] **S3 · Run it.** 2026-12-14. `web/e2e`: carol opens alice's link,
+  sees both of alice's relays named, joins, is told the closed one refused
+  her, and her first message reaches alice.
+
+  Not covered by a run: every relay refusing (the fall back to the relay
+  step), **set up another way**, and the deployed secret-santa link, which
+  is tried by hand after the close.
 
 ## Non-goals
 

@@ -5,8 +5,9 @@ mailbox. Bob knows no relay: he sets up by pointing his camera at alice's
 code (Chromium plays a video file as the camera, and the file is a picture
 of the code alice's own page drew) and taking the offer to use her relays —
 one lets him in, one refuses, and she is his first contact. Carol has
-only a link alice sent her: it opens the app with alice in place, and once
-set up she adds bob from his link the same way.
+only a link alice sent her: it opens the app on one screen, name and join,
+and then on a chat with alice. Once set up she adds bob from his link, and
+is asked first.
 
 Then the app as an installed thing: its service worker holds a copy of it,
 shows its notifications, picks up a new deploy on the launch after it has
@@ -329,20 +330,33 @@ if alice_link != APP + "#" + alice_code:
 # When: carol, who has never run the app, opens it
 carol = Browser("carol", at=alice_link)
 
-# Then: setup starts with alice in place and offers her relays, and the
-# link's code has left the address bar
-carol.wait_for("alice will be your first contact")
+# Then: one screen names alice and her relays, and the link's code has
+# left the address bar
+carol.wait_for("alice invited you")
 carol.address_must_be_bare()
+for held_at in (RELAY.split("#")[1], closed_url):
+    if held_at not in carol.text():
+        carol.fail(f"did not say her messages would be held at {held_at}")
+
+# When: she gives a name and joins
 carol.fill("your name", "carol")
-carol.click("continue")
-carol.wait_for("start on alice's relay?")
-carol.click("use their relay")
-carol.wait_for("alice will be in your people")
-carol.click("finish setup")
-carol.wait_for("alice is in your people")
-carol.click("start chatting")
-carol.wait_for("+ new chat")
-print("ok: set up from an invite link")
+carol.click("join")
+
+# Then: she is in a chat with alice, ready to type, told of the relay that
+# refused her, and her first message arrives
+carol.wait_for("your first message starts a new conversation with alice")
+carol.wait_until(
+    "return document.activeElement.placeholder === 'message'",
+    "did not put the cursor in the message box",
+    seconds=5,
+)
+if f"{closed_url} refused" not in carol.text():
+    carol.fail("was not told that a relay refused her")
+carol.fill("message", "hello alice, carol here")
+carol.click("send")
+alice.click("Chats")
+alice.wait_for("hello alice, carol here")
+print("ok: joined from an invite link, straight into a chat")
 
 # When: carol, now set up, opens bob's link in the running app
 carol.js("location.href = arguments[0]", bob.invite_link())

@@ -131,6 +131,7 @@ pub(crate) fn DraftChatView(
                     attachment=attachment
                     send=send
                     sending=sending
+                    focus=true
                     err=err
                 />
             </div>

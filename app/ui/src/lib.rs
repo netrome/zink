@@ -236,6 +236,14 @@ fn App() -> impl IntoView {
         load_conversations();
         view.set(View::Chats);
     };
+    // …or, having joined by a friend's invite, in a chat with them
+    // (project 12): a draft, since nothing has been said yet.
+    let finish_joined = move |friend: String| {
+        onboarding.set(false);
+        load_state();
+        load_conversations();
+        view.set(View::Draft { to: vec![friend] });
+    };
 
     // An invite reaching a user who is already set up is a contact to add,
     // on People. (A new user's setup takes it instead.)
@@ -263,6 +271,7 @@ fn App() -> impl IntoView {
                         invite=invite
                         reload=load_state
                         on_done=finish_onboarding
+                        on_joined=finish_joined
                         err=err
                     />
                 }

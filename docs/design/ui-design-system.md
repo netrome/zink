@@ -190,6 +190,14 @@ avatar) → add a relay (explained, paste/scan-friendly) → here's your code**.
 Because there's no default relay, onboarding *must* include the relay step — but
 gently, never a raw `endpoint-id@ip:port` field shown cold.
 
+A newcomer who opens an **invite link** has all of that answered by the link
+except a name, so they get one screen: who invited them, a name, **join**, and
+the relays their messages will be held at, named under the button. Join is the
+consent to those relays; "set up another way" leads to the sequence above. They
+land in a chat with the inviter, not on their own code. The shortcut belongs
+to the client's flow and is the same for every link: a link carries a contact
+record and nothing that could switch a question off, because anyone can make one.
+
 ## 4. Vocabulary: translate in the UI, propose upward separately
 
 UI-facing words (protocol names stay as-is in code/spec unless a back-port is

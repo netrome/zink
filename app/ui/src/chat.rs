@@ -838,8 +838,18 @@ pub(crate) fn Composer(
     /// True while the caller's send is in flight — disables the button
     /// (S4); the caller's own guard covers the Enter path.
     sending: RwSignal<bool>,
+    /// Start with the cursor in the message box: for a screen there is
+    /// nothing to do on but write.
+    #[prop(optional)]
+    focus: bool,
     err: impl Fn(String) + Copy + Send + 'static,
 ) -> impl IntoView {
+    let message_box = NodeRef::<leptos::html::Textarea>::new();
+    Effect::new(move |_| {
+        if focus && let Some(message_box) = message_box.get() {
+            let _ = message_box.focus();
+        }
+    });
     let attach = move |ev: leptos::ev::Event| {
         let input = event_target::<web_sys::HtmlInputElement>(&ev);
         let Some(file) = input.files().and_then(|files| files.get(0)) else {
@@ -886,6 +896,7 @@ pub(crate) fn Composer(
             <textarea
                 rows="2"
                 placeholder="message"
+                node_ref=message_box
                 prop:value=move || draft.get()
                 on:input=move |ev| draft.set(event_target_value(&ev))
                 on:keydown=keydown
