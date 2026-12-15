@@ -1,0 +1,103 @@
+# Design: Presence (the online marker)
+
+A contact's client shows a dot while I am actively using zink. Downstream of
+[direct-delivery.md](./direct-delivery.md) (the peer path it rides) and
+[sync-primitives.md](./sync-primitives.md) (the peer ALPN).
+
+Status: **draft for discussion.** ⚠️ marks open decisions.
+
+## 1. Goal & non-goals
+
+**Goal.** While my app is in the foreground, my contacts' clients can show
+that I am online, and stop showing it shortly after I leave.
+
+**Non-goals.** Last-seen times, typing indicators, read receipts; any relay
+involvement or relay change; persisting presence; enforcing reciprocity.
+
+## 2. Why reachability is not enough
+
+SPEC §5.1 says "reachability *is* the presence signal". That holds for
+routing, not for people: an Android device is dialable around the clock (the
+foreground service), so "reachable" does not mean "here". Presence is a
+separate fact that only the device's owner can state — so the owner
+volunteers it, to keys they chose (tenet 3). Nobody is asked, least of all a
+relay (the query declined in [fast-failure.md](./fast-failure.md) §B stays
+declined).
+
+## 3. Wire
+
+One op appended to `SyncOp`, one result appended to `SyncResult`:
+
+```rust
+SyncOp::Here { ttl_secs: u32 }   // "I am here; believe it for this long"
+SyncResult::Noted                // the only answer, whatever the receiver did
+```
+
+- The claimant is the connection's device key, which the transport already
+  proves. Nothing is signed, hashed, stored or forwarded.
+- No timestamp. The receiver counts `ttl_secs` on its own monotonic clock, so
+  clock skew cannot matter and a ping cannot be replayed later.
+- `ttl_secs: 0` means "gone" — sent best-effort on leaving the foreground.
+- Sent over a peer connection only, **never deposited**. A failed dial is
+  dropped: no outbox, no retry, no mailbox fallback. A parked ping would be
+  stale on delivery and would hand the relay a heartbeat.
+- `SyncRequest` rides the existing version tag; `Here` is an appended variant
+  like `WhoIs` and `Deliver` were. A client that predates it fails the decode
+  and the ping is a no-op. ⚠️ Verify the old handler answers rather than
+  drops the connection noisily.
+
+## 4. Receiver
+
+- Accept `Here` only from a stored contact's key (the existing `serves`
+  gate); otherwise ignore. Always answer `Noted`, so declining is invisible.
+- Keep `online_until` per device key, **in memory**, set to
+  `now + min(ttl_secs, MAX_TTL)`. The clamp stops a peer pinning itself
+  green. A fresh process knows nobody is online.
+- A person is online if any of their keys is — client-side clustering, as
+  everywhere else.
+- **Positive-only.** A dot means "said so within the TTL". No dot means "no
+  evidence", never "offline": the ping may simply not have got through.
+- The edge gets an event when a key's state flips, including on expiry.
+
+## 5. Sender
+
+- The edge tells the client when it gains and loses the foreground
+  (`Client::set_foreground(bool)`): Android activity resume/pause, desktop
+  window focus ⚠️, browser Page Visibility. The client owns the loop; the
+  edge spawns it, as with the subscription loop.
+- While foregrounded, every `PING_INTERVAL` send `Here` to each dialable
+  device key of each stored contact. Starting values ⚠️: interval 30 s,
+  TTL 75 s, `MAX_TTL` 120 s.
+- Dials spend the reach ledger exactly as sends do, so an offline contact
+  costs one bounded dial per cooldown, not one per tick. A contact coming
+  online pings us, which is itself the evidence that re-licenses the dial.
+- **On by default**, one setting to turn it off. Off means we send nothing;
+  we still show others. Recipients, interval and the dot itself are client
+  policy and stay out of `zink-protocol`.
+
+## 6. Costs, accepted
+
+- **Relay metadata.** Opening the app dials every contact, so the relays
+  coordinating those dials see the contact set in timing form — today they
+  see it only on a send. Native pairs that holepunch leak only that setup.
+- **Browsers.** Their peer connections are relay-carried (ADR 0005), so the
+  relay also sees the ping cadence per contact. Ciphertext only, but a
+  recognisable pattern.
+- **The setting hides the dot, not reachability.** Contacts can still learn
+  that a device is dialable by dialing it, as they can today.
+- **Battery and traffic** are N small requests per tick while foregrounded.
+  ⚠️ Measure on the phone before fixing the interval.
+
+## 7. Doc changes when built
+
+- SPEC §5.1: reachability stays the *routing* signal; presence is a
+  volunteered peer op. New §11 row: "Presence — volunteered `Here` op,
+  peer-only, never relayed as a message".
+- direct-delivery.md §1: the "no presence UI" non-goal points here.
+
+## 8. Tests
+
+Fabricated clocks throughout: a ping lights the key; expiry and `ttl 0`
+clear it; an oversized TTL is clamped; a non-contact's ping is ignored and
+still answered `Noted`; backgrounding stops the loop; a failed dial leaves
+nothing in the outbox.

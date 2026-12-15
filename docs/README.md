@@ -31,6 +31,7 @@ Delivery: [mailbox-rendezvous-push.md](./design/mailbox-rendezvous-push.md) ·
 [live-delivery.md](./design/live-delivery.md) ·
 [direct-delivery.md](./design/direct-delivery.md) ·
 [fast-failure.md](./design/fast-failure.md) ·
+[presence.md](./design/presence.md) ·
 [relay-lifecycle.md](./design/relay-lifecycle.md).
 Client & data: [client-core.md](./design/client-core.md) ·
 [dag-store.md](./design/dag-store.md) · [transport.md](./design/transport.md) ·
