@@ -23,6 +23,7 @@ Start a new effort as the next number: `docs/projects/N-name/`.
 | 10 | Direct blob delivery — referent before reference, then blobs peer-to-peer | 🚧 in progress (scoped 2026-10-17) | [10-direct-blob-delivery/tracker.md](./10-direct-blob-delivery/tracker.md) |
 | 11 | PWA — the browser client, as a second shell over the same core | ✅ complete (2026-12-13) | [11-pwa/tracker.md](./11-pwa/tracker.md) |
 | 12 | Invite fast path — from link to chat in one screen | ✅ complete (2026-12-14) | [12-invite-fast-path/tracker.md](./12-invite-fast-path/tracker.md) |
+| 13 | Presence — the online marker, volunteered peer to peer | 💡 scoped (2026-12-15) | [13-presence/tracker.md](./13-presence/tracker.md) |
 
 *Projects 1–2 closed the same day; project 2 ran parallel to the tail of
 project 1. Projects 3–4 are the post-MVP engineering-excellence iterations:
