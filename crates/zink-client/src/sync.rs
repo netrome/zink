@@ -18,9 +18,10 @@ use zink_protocol::{
 use crate::adapters::DefaultStore;
 use crate::adapters::system_clock::SystemClock;
 use crate::client::Received;
-use crate::ports::clock::WallClock;
+use crate::ports::clock::{Clock, WallClock};
 use crate::ports::store::Store;
 use crate::ports::transport::{Accept, Inbound, Respond};
+use crate::presence::Presence;
 use crate::reach::ReachLedger;
 use crate::state::ClientState;
 
@@ -40,7 +41,7 @@ pub(crate) type DirectSink =
 /// the discretion: a caller whose key is not in the contact store (and isn't
 /// us) gets answers indistinguishable from "don't hold it" — declining and
 /// not-having look the same on the wire. Client policy, not protocol.
-pub(crate) struct SyncHandler<S = DefaultStore, W = SystemClock> {
+pub(crate) struct SyncHandler<S = DefaultStore, W = SystemClock, C = SystemClock> {
     state: ClientState<S>,
     /// This device's key: identifies "us" for the gate's self-allowance
     /// (self-dial is trivially "us"; D3 own-device sync rides the same
@@ -54,15 +55,18 @@ pub(crate) struct SyncHandler<S = DefaultStore, W = SystemClock> {
     /// The client's wall clock: stamps reach evidence and first-seen
     /// markers, never read ambiently (ADR 0004).
     wall_clock: W,
+    /// Who said "here" (project 13) — the client reads this.
+    presence: Presence<C>,
 }
 
-impl<S, W> SyncHandler<S, W> {
+impl<S, W, C> SyncHandler<S, W, C> {
     pub(crate) fn new(
         state: ClientState<S>,
         device: DeviceKey,
         sink: DirectSink,
         reach: ReachLedger,
         wall_clock: W,
+        presence: Presence<C>,
     ) -> Self {
         Self {
             state,
@@ -70,13 +74,14 @@ impl<S, W> SyncHandler<S, W> {
             sink,
             reach,
             wall_clock,
+            presence,
         }
     }
 }
 
 /// Hand-written because `DeviceKey` is secret material — deliberately
 /// neither `Clone` nor `Debug`; it must never reach log output.
-impl<S: std::fmt::Debug, W> std::fmt::Debug for SyncHandler<S, W> {
+impl<S: std::fmt::Debug, W, C> std::fmt::Debug for SyncHandler<S, W, C> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SyncHandler")
             .field("state", &self.state)
@@ -84,7 +89,7 @@ impl<S: std::fmt::Debug, W> std::fmt::Debug for SyncHandler<S, W> {
     }
 }
 
-impl<S: Store, W: WallClock> SyncHandler<S, W> {
+impl<S: Store, W: WallClock, C: Clock + Clone> SyncHandler<S, W, C> {
     /// Contacts-only gate, resolved once per connection (the caller's key IS
     /// the authenticated connection key). A peer added as a contact
     /// mid-connection is served on its next connection. The self-allowance
@@ -217,7 +222,7 @@ impl<S: Store, W: WallClock> SyncHandler<S, W> {
     }
 }
 
-impl<S: Store, W: WallClock> SyncHandler<S, W> {
+impl<S: Store, W: WallClock, C: Clock + Clone> SyncHandler<S, W, C> {
     /// Answer one inbound request. The caller's key is authenticated by the
     /// transport (`Inbound::peer`); the contacts-only gate resolves against
     /// it per request, so a peer added as a contact is served immediately.
@@ -278,6 +283,13 @@ impl<S: Store, W: WallClock> SyncHandler<S, W> {
             }
             Some(SyncOp::GetKeys { ids }) => self.get_keys(caller, &ids).await,
             Some(SyncOp::Deliver { envelope }) => self.accept_delivery(serves, *envelope).await,
+            Some(SyncOp::Here { ttl_secs }) => {
+                // The gate that decides whose presence we keep is the one
+                // that decides whom we serve; a stranger's ping is only
+                // passed to the edge (presence.md §4). One answer for all.
+                self.presence.hear(caller, serves, ttl_secs);
+                SyncResult::Noted
+            }
             None => SyncResult::Error {
                 code: SyncErrorCode::Malformed,
             },
@@ -319,9 +331,9 @@ pub(crate) async fn serves<S: Store>(
 /// connections must not serialize behind one slow store write, which is the
 /// concurrency the router gave the pre-port handler. Ends when the
 /// transport closes (`accept` yields `None`).
-pub(crate) async fn serve<A: Accept, S: Store, W: WallClock>(
+pub(crate) async fn serve<A: Accept, S: Store, W: WallClock, C: Clock + Clone>(
     accept: A,
-    handler: SyncHandler<S, W>,
+    handler: SyncHandler<S, W, C>,
 ) {
     let handler = std::sync::Arc::new(handler);
     while let Some(inbound) = accept.accept().await {

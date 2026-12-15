@@ -167,6 +167,11 @@ client.on_direct_delivery(sink: Fn(Vec<Received>))  // register once, after open
 client.after_direct(&[Received])              // the post-drain healing seam
                                               // (auto-sync / who-is / re-wrap) the
                                               // edge runs for a direct arrival
+// presence (project 13, presence.md): peers volunteer `Here`; the router keeps
+// contact keys lit for their TTL, in memory, and only reports a stranger's ping.
+client.on_presence(sink: Fn(PresenceEvent))   // Online(key) / Offline(key) for
+                                              // contacts, Stranger(key) otherwise
+client.online() -> Vec<PublicKey>             // contact device keys lit right now
 // render-before-deliver: `send`/`send_in` = stage + deliver, and an edge that
 // shouldn't wait out delivery (the app) can run the halves itself. Staging is
 // sync + local (seal, store, index, ledger) so the message is renderable the

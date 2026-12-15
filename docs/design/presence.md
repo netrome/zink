@@ -4,7 +4,8 @@ A contact's client shows a dot while I am actively using zink. Downstream of
 [direct-delivery.md](./direct-delivery.md) (the peer path it rides) and
 [sync-primitives.md](./sync-primitives.md) (the peer ALPN).
 
-Status: **draft for discussion.** ⚠️ marks open decisions.
+Status: **receiver built (project 13 S1, 2026-12-15); sender and UI to
+come.** ⚠️ marks open decisions.
 
 ## 1. Goal & non-goals
 
@@ -43,8 +44,9 @@ SyncResult::Noted                // the only answer, whatever the receiver did
   stale on delivery and would hand the relay a heartbeat.
 - `SyncRequest` rides the existing version tag; `Here` is an appended variant
   like `WhoIs` and `Deliver` were. A client that predates it fails the decode
-  and the ping is a no-op. ⚠️ Verify the old handler answers rather than
-  drops the connection noisily.
+  and answers `Error { Malformed }` like any other reply, so the ping is a
+  no-op. The sender reads that answer as "no presence support", not as a
+  failure.
 
 ## 4. Receiver
 
@@ -58,17 +60,22 @@ SyncResult::Noted                // the only answer, whatever the receiver did
   ignores it; a bot with no contacts (the secret santa agent) uses it to
   notice someone who just added it. It is a hint, not an "added me"
   protocol: it only arrives if the newcomer has presence on and can reach
-  us.
+  us. A stranger's "gone" (`ttl_secs: 0`) is not reported.
 - Stranger reports are coalesced to one per key per `PING_INTERVAL`, through
   a fixed-capacity in-memory set of recently reported keys. When the set is
   full, further new keys are not reported until entries age out, so fresh
-  keys cannot grow memory or flood the edge.
+  keys cannot grow memory or flood the edge. The price: someone with many
+  keys can hide a real newcomer for up to one interval, after which the
+  newcomer's next ping reports. Acceptable for a hint.
 - A person is online if any of their keys is — client-side clustering, as
   everywhere else.
 - **Positive-only.** A dot means "said so within the TTL". No dot means "no
   evidence", never "offline": the ping may simply not have got through.
-- The edge gets an event when a contact key's state flips, including on
-  expiry.
+- The edge registers one sink, `Client::on_presence`, in the style of
+  `on_direct_delivery`, and gets one event type: `Online(key)` and
+  `Offline(key)` when a contact key's state flips (expiry included), and
+  `Stranger(key)` for the report above. `Client::online()` answers "who is
+  lit now" for a render.
 
 ## 5. Sender
 
@@ -79,6 +86,9 @@ SyncResult::Noted                // the only answer, whatever the receiver did
 - While foregrounded, every `PING_INTERVAL` send `Here` to each dialable
   device key of each stored contact. Starting values ⚠️: interval 30 s,
   TTL 75 s, `MAX_TTL` 120 s.
+- The connection to each contact is held while foregrounded and reused
+  across ticks; a tick redials only when it has dropped. That, more than
+  the interval, sets the battery and relay-traffic cost (§6).
 - Adding a contact while foregrounded pings that contact at once, not on
   the next tick.
 - Every stored contact is pinged, mutual or not, so a ping tells its

@@ -87,6 +87,12 @@ pub enum SyncOp {
     /// durable store; anything else means the sender must fall back to the
     /// recipient's mailbox. (Appended — tags stable.)
     Deliver { envelope: Box<MessageEnvelope> },
+    /// Presence (presence.md §3): "I am here; believe it for `ttl_secs`."
+    /// Volunteered by the caller — the claimant is the connection key, so
+    /// nothing is signed or stored — and counted on the receiver's own
+    /// clock, so it carries no timestamp. `0` means "gone". Never deposited
+    /// in a mailbox. Always answered `Noted`. (Appended — tags stable.)
+    Here { ttl_secs: u32 },
 }
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, PartialEq, Eq, Debug)]
@@ -162,6 +168,10 @@ pub enum SyncResult {
     /// failure the outbox exists to prevent. Idempotent: re-delivering a
     /// message already held acks again. (Appended — tags stable.)
     Stored,
+    /// The one answer to `Here`, whatever the receiver did with it: the
+    /// same for a contact and a stranger, so it says only that the request
+    /// arrived. (Appended — tags stable.)
+    Noted,
 }
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -242,6 +252,7 @@ mod tests {
             SyncOp::Deliver {
                 envelope: Box::new(sample_envelope()),
             },
+            SyncOp::Here { ttl_secs: 75 },
         ];
 
         for op in ops {
@@ -298,6 +309,7 @@ mod tests {
                 )],
             },
             SyncResult::Stored,
+            SyncResult::Noted,
         ];
 
         for result in results {

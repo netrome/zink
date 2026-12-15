@@ -39,7 +39,9 @@ running "over direct iroh connections" and §5.3 calls relay retention "a
 reluctant, TTL-bounded fallback" — so this closes a gap between the spec's stated
 intent and the shipped implementation, rather than adding a new capability.
 
-**Non-goals.** No presence/online-status UI (structural, not a feature); no
+**Non-goals.** No presence/online-status UI (structural, not a feature —
+the online marker that came later is its own volunteered op,
+[presence.md](./presence.md)); no
 gossip plane (SPEC §5.1 — fan-out already covers friend/family scale); no change
 to the offline path (the mailbox stays exactly as-is); no NAT-traversal work
 beyond what iroh already gives us.

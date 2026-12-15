@@ -26,6 +26,7 @@ mod history;
 mod lens;
 mod outbox;
 mod persons;
+mod presence;
 mod profile;
 mod recv;
 mod send;
@@ -123,6 +124,9 @@ pub struct Client<
     /// Per-peer direct reachability (D5), shared with the router so an
     /// inbound connection counts as evidence. See `crate::reach`.
     reach: ReachLedger,
+    /// Who said "here" (project 13), shared with the router that hears it.
+    /// See `crate::presence`.
+    presence: crate::presence::Presence<C>,
 }
 
 /// The native production constructors: they read keys from disk, keep state
@@ -194,7 +198,7 @@ impl<S: Store> Client<SystemClock, SystemClock, IrohTransport, SystemRng, S> {
 /// Constructors that bind the real network: they build an `IrohTransport`
 /// from the profile's home relays, fixing `N` while staying generic over the
 /// clocks and the store.
-impl<C: Clock, W: WallClock + Clone, S: Store> Client<C, W, IrohTransport, SystemRng, S> {
+impl<C: Clock + Clone, W: WallClock + Clone, S: Store> Client<C, W, IrohTransport, SystemRng, S> {
     async fn with_state(
         device: DeviceKey,
         state: ClientState<S>,
@@ -230,7 +234,7 @@ impl<C: Clock, W: WallClock + Clone, S: Store> Client<C, W, IrohTransport, Syste
 /// The test constructor keeps the production rng: nothing scripts jitter
 /// yet — a draw-injecting sibling appears when a test first drives it.
 #[cfg(test)]
-impl<C: Clock, W: WallClock + Clone, N: Transport, S: Store> Client<C, W, N, SystemRng, S> {
+impl<C: Clock + Clone, W: WallClock + Clone, N: Transport, S: Store> Client<C, W, N, SystemRng, S> {
     /// A client on injected doubles: no endpoint, no I/O — the network is
     /// whatever the test scripts, the store whatever the test hands in.
     async fn with_transport(
@@ -267,6 +271,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         rng: R,
     ) -> Self
     where
+        C: Clone,
         W: Clone,
     {
         // Serve peer history sync on our own transport (D0): contacts-only
@@ -279,12 +284,14 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         // simply offline, which the app does on every start and the one-shot
         // CLI on every command.
         let reach = ReachLedger::restore(state.unreachable().await, wall_clock.now_ms());
+        let presence = crate::presence::Presence::new(clock.clone());
         let handler = crate::sync::SyncHandler::new(
             state.clone(),
             DeviceKey::from_seed(device.seed()),
             direct_sink.clone(),
             reach.clone(),
             wall_clock.clone(),
+            presence.clone(),
         );
         let serve_task = n0_future::task::AbortOnDropHandle::new(n0_future::task::spawn(
             crate::sync::serve(transport.clone(), handler),
@@ -304,6 +311,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             _blob_task: blob_task,
             direct_sink,
             reach,
+            presence,
             clock,
             wall_clock,
             rng,

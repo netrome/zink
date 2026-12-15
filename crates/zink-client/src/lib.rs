@@ -31,6 +31,7 @@ pub mod hex;
 pub mod keystore;
 mod net;
 mod ports;
+mod presence;
 mod reach;
 mod state;
 mod sync;
@@ -46,3 +47,4 @@ pub use client::{
     WhoIsOutcome, is_op_frame, triage,
 };
 pub use error::Error;
+pub use presence::PresenceEvent;
