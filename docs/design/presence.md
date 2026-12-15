@@ -4,8 +4,8 @@ A contact's client shows a dot while I am actively using zink. Downstream of
 [direct-delivery.md](./direct-delivery.md) (the peer path it rides) and
 [sync-primitives.md](./sync-primitives.md) (the peer ALPN).
 
-Status: **built through the app (project 13 S1–S3, 2026-12-15); run only
-in browsers so far.** ⚠️ marks open decisions.
+Status: **built (project 13, closed 2026-12-15).** Run by hand on an
+Android phone and the browser PWA. ⚠️ marks what is still unmeasured.
 
 ## 1. Goal & non-goals
 
@@ -89,11 +89,12 @@ SyncResult::Noted                // the only answer, whatever the receiver did
   window and a hidden browser tab all hide the page. On desktop that makes
   a visible window "here" even when another has the focus: focus would
   flap the dot on every alt-tab, and each flap drops the held connections.
-  ⚠️ Seen working in browsers only; the Android webview and webkit2gtk
-  still have to be watched doing it on a device (project 13 S4).
+  ⚠️ Seen working on Android and in browsers; the desktop window
+  (webkit2gtk) has not been watched doing it.
 - While foregrounded, every `PING_INTERVAL` send `Here` to each dialable
-  device key of each stored contact. Starting values ⚠️: interval 30 s,
-  TTL 75 s, `MAX_TTL` 120 s.
+  device key of each stored contact: interval 30 s, TTL 75 s, `MAX_TTL`
+  120 s. ⚠️ Chosen on paper and unchanged by the first runs; not tuned
+  against a measurement.
 - The connection to each contact is held while foregrounded and reused
   across ticks; a tick redials only when it has dropped. That, more than
   the interval, sets the battery and relay-traffic cost (§6).
@@ -129,16 +130,9 @@ SyncResult::Noted                // the only answer, whatever the receiver did
 - **The setting hides the dot, not reachability.** Contacts can still learn
   that a device is dialable by dialing it, as they can today.
 - **Battery and traffic** are N small requests per tick while foregrounded.
-  ⚠️ Measure on the phone before fixing the interval.
+  ⚠️ Not measured yet.
 
-## 7. Doc changes when built
-
-- SPEC §5.1: reachability stays the *routing* signal; presence is a
-  volunteered peer op. New §11 row: "Presence — volunteered `Here` op,
-  peer-only, never relayed as a message".
-- direct-delivery.md §1: the "no presence UI" non-goal points here.
-
-## 8. Tests
+## 7. Tests
 
 Fabricated clocks throughout: a ping lights the key; expiry and `ttl 0`
 clear it; an oversized TTL is clamped; a non-contact's ping lights nothing, is

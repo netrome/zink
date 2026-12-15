@@ -1,7 +1,7 @@
 # Presence: the online marker
 
-> **Status: 🚧 in progress (scoped 2026-12-15).** Trigger: there is no way to tell
-> whether a contact is around right now.
+> **Status: ✅ done — closed 2026-12-15** (scoped the same day). Trigger:
+> there is no way to tell whether a contact is around right now.
 
 ## Goal
 
@@ -53,11 +53,23 @@ relay change. The design is [presence.md](../../design/presence.md).
 
   Not covered by a run: Android and desktop (S4, on devices), the dot
   going when a page is hidden, and expiry without a "gone".
-- [ ] **S4 · Run it and close.** Two real devices plus a browser tab, dots
-  appearing and going — in particular that backgrounding the Android app
-  and minimizing the desktop window hide the page. Measure battery and traffic on the phone with the
-  app open, then fix interval, TTL and clamp. Graduate: presence.md status
-  and its ⚠️s.
+- [x] **S4 · Run it and close.** 2026-12-15. Run by hand from a debug APK
+  on an Android phone and the browser PWA: dots appear and go.
+
+  Not done, carried as follow-ups: battery and traffic on the phone were
+  not measured, so interval, TTL and clamp stand as first chosen; the
+  desktop window was not run; the up-to-a-minute lag after a contact comes
+  back (S2) was not measured.
+
+## Follow-ups
+
+- Measure battery and relay traffic with the app open and many contacts;
+  tune the interval and TTL if it shows.
+- Watch the desktop app hide the page on minimize; give that shell its own
+  signal if it does not.
+- Decide whether newer reach evidence should outrank a running cooldown
+  (the thread fast-failure.md leaves open under option A), which is what
+  delays a returning contact's dot.
 
 ## Non-goals
 
