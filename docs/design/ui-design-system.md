@@ -185,6 +185,13 @@ The page owns the identity acts and evidence; in-chat surfaces only surface
 and link — the wild-key row is a link, not a popup with its own who-is /
 ignore / add machinery.
 
+**The online marker** (project 13, [presence.md](./presence.md)) is a small
+green dot before a name: on a People row and a members-panel row while any
+of that person's keys is online, on a Chats row and the chat header while
+any other participant is. It is shown only on evidence and never drawn
+grey — no dot claims nothing. Me has the one setting, and its copy says
+what turning it off does not hide: the device can still be found reachable.
+
 First run is a calm sequence, reusing the Me widgets: **name (+ optional
 avatar) → add a relay (explained, paste/scan-friendly) → here's your code**.
 Because there's no default relay, onboarding *must* include the relay step — but

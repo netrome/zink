@@ -97,6 +97,25 @@ enum View {
 #[derive(Serialize)]
 struct NoArgs {}
 
+/// The contact device keys that are online right now (presence.md §4), as
+/// the command layer last reported them. App-lifetime, in context: a marker
+/// anywhere re-renders when it changes.
+#[derive(Clone, Copy)]
+pub(crate) struct Online(RwSignal<std::collections::BTreeSet<Key>>);
+
+/// The online marker for whoever holds `keys`: shown while any of them is
+/// online, absent otherwise — which claims nothing (no marker is "no
+/// evidence", never "offline").
+#[component]
+pub(crate) fn OnlineDot(keys: Vec<Key>) -> impl IntoView {
+    let Online(online) = expect_context::<Online>();
+    move || {
+        online
+            .with(|online| keys.iter().any(|key| online.contains(key)))
+            .then(|| view! { <span class="online" title="online"></span> })
+    }
+}
+
 #[component]
 fn App() -> impl IntoView {
     let view = RwSignal::new(View::Chats);
@@ -195,6 +214,36 @@ fn App() -> impl IntoView {
 
     load_state();
     load_conversations();
+
+    // Presence (project 13). Showing: the set of online contact keys,
+    // re-read whenever the command layer says it changed.
+    let online = Online(RwSignal::new(std::collections::BTreeSet::new()));
+    provide_context(online);
+    let load_online = move || {
+        spawn_local(async move {
+            if let Ok(keys) = invoke::invoke::<Vec<Key>>("online", &NoArgs {}).await {
+                online.0.set(keys.into_iter().collect());
+            }
+        })
+    };
+    load_online();
+    invoke::on_event("presence", move |_| load_online());
+    // Telling: "the user is here" is "this page is visible" — the one
+    // signal the webview has in every shell (a backgrounded Android
+    // activity, a minimized window and a hidden tab all hide the page).
+    let report_foreground = move || {
+        let foreground = !document().hidden();
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args {
+                foreground: bool,
+            }
+            let _ = invoke::invoke::<serde::de::IgnoredAny>("set_foreground", &Args { foreground })
+                .await;
+        })
+    };
+    report_foreground();
+    window_event_listener(leptos::ev::visibilitychange, move |_| report_foreground());
 
     // Live delivery (C4b): the Rust side emits `new-messages` per nudged
     // drain, per direct arrival (D5), and when a staged send finishes

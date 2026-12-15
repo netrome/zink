@@ -564,6 +564,7 @@ pub(crate) fn PeopleView(
                                                         })
                                                         .map(|url| view! { <img class="avatar" src=url /> })
                                                 }}
+                                                <crate::OnlineDot keys=contact.keys.clone() />
                                                 <b>{contact.petname}</b>
                                                 {(contact.members > 1)
                                                     .then(|| {

@@ -1,7 +1,8 @@
 """The web shell, end to end: two browsers (separate profiles, so separate
 keys and stores), each other's contact, exchange a message each way without
-a reload. Alice sets up on two relays, one of which gives nobody else a
-mailbox. Bob knows no relay: he sets up by pointing his camera at alice's
+a reload, and see each other's online marker come and go. Alice sets up on
+two relays, one of which gives nobody else a mailbox. Bob knows no relay:
+he sets up by pointing his camera at alice's
 code (Chromium plays a video file as the camera, and the file is a picture
 of the code alice's own page drew) and taking the offer to use her relays —
 one lets him in, one refuses, and she is his first contact. Carol has
@@ -321,6 +322,29 @@ bob.fill("message", "hi alice, got it")
 bob.click("send")
 alice.wait_for("hi alice, got it")
 print("ok: a message each way, live")
+
+# Given: alice and bob, each other's contacts, both with the app in view
+BOB_ONLINE = (
+    "return [...document.querySelectorAll('.row')]"
+    ".some(row => row.innerText.includes('bob') && !!row.querySelector('.online'))"
+)
+
+# When: alice looks at her people
+alice.click("People")
+alice.wait_for("+ add contact")
+
+# Then: bob is marked online
+alice.wait_until(BOB_ONLINE, "never showed bob as online")
+
+# When: bob turns his online marker off
+bob.click("Me")
+bob.wait_for("online marker")
+bob.click("don't show when i'm here")
+bob.wait_for("your contacts see no dot for you")
+
+# Then: it goes from alice's list without waiting out a timeout
+alice.wait_until(BOB_ONLINE.replace("return ", "return !"), "kept showing bob as online", seconds=10)
+print("ok: an online marker, shown and withdrawn")
 
 # Given: alice's invite link, as her own page shows it
 alice_link = alice.invite_link()

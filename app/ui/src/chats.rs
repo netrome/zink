@@ -34,7 +34,10 @@ pub(crate) fn ConversationRow(
     view! {
         <div class="row" on:click=move |_| open(id.clone(), label.clone())>
             <div class="row-top">
-                <b>{conversation.label}</b>
+                <span>
+                    <crate::OnlineDot keys=conversation.others />
+                    <b>{conversation.label}</b>
+                </span>
                 <span class="row-meta">
                     {(conversation.unread > 0)
                         .then(|| view! { <span class="badge">{conversation.unread}</span> })}

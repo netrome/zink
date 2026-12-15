@@ -18,7 +18,9 @@ use zink_app_dto::{
     OutgoingImage, PersonInfo, PersonPage, PersonRef, QrPayload, RecordPreview, RelayOffer,
     RelayRow, SiblingOffer, StrangerInfo, SubjectAsk, UnknownMember, WhoIsCandidate, WhoIsReport,
 };
-use zink_client::{Client, Error, RecordMatch, RecordUpdate, RelaySource, ResolvedName, hex};
+use zink_client::{
+    Client, Error, PresenceEvent, RecordMatch, RecordUpdate, RelaySource, ResolvedName, hex,
+};
 use zink_protocol::{
     BlobDraft, BlobHash, BlobKind, ContactRecord, MessageId, PublicKey, RelayEntry,
 };
@@ -32,6 +34,9 @@ impl<T: Emit + Notify + Locate + Clone> Edge for T {}
 pub trait Emit: Send + Sync + 'static {
     /// `count` messages arrived or changed state. A hint, not a payload.
     fn new_messages(&self, count: usize);
+    /// A contact came online or went: the `online` command answers
+    /// differently now. A hint, not a payload.
+    fn presence_changed(&self);
 }
 
 /// Show a local notification — composed here from locally decrypted
@@ -104,6 +109,22 @@ impl<E: Edge> Commands<E> {
                         client.after_direct(&messages).await;
                         edge.new_messages(messages.len());
                     });
+                });
+                // Presence (project 13). Receiving: a contact's dot changed —
+                // the UI re-asks who is online. A stranger's ping is nothing
+                // to this app (presence.md §4). Sending: the loop runs for
+                // the app's lifetime and does nothing until the UI says the
+                // user is here (`set_foreground`).
+                let presence_edge = self.edge.clone();
+                client.on_presence(move |event| match event {
+                    PresenceEvent::Online(_) | PresenceEvent::Offline(_) => {
+                        presence_edge.presence_changed();
+                    }
+                    PresenceEvent::Stranger(_) => {}
+                });
+                let pinging = client.clone();
+                n0_future::task::spawn(async move {
+                    pinging.presence_loop().await;
                 });
                 // Re-push the avatar ciphertext once per app run (D1d): relay
                 // caches expire (30-day TTL) and the publisher is the only
@@ -216,7 +237,28 @@ impl<E: Edge> Commands<E> {
                     key: key_dto(&key),
                 })
                 .collect(),
+            presence: client.presence_enabled().await,
         })
+    }
+
+    /// The contact device keys that said "here" within their TTL — what the
+    /// UI draws online markers from. Positive evidence only: a key missing
+    /// here is not known to be offline.
+    pub async fn online(&self) -> Result<Vec<Key>, String> {
+        let client = self.client().await?;
+        Ok(client.online().iter().map(key_dto).collect())
+    }
+
+    /// The UI's statement that the user is looking at the app, or stopped.
+    /// The UI is the one place every shell shares that can see it.
+    pub async fn set_foreground(&self, foreground: bool) -> Result<(), String> {
+        self.client().await?.set_foreground(foreground);
+        Ok(())
+    }
+
+    /// Turn telling contacts "I'm here" on or off, for this device.
+    pub async fn set_presence(&self, enabled: bool) -> Result<(), String> {
+        Ok(self.client().await?.set_presence_enabled(enabled).await?)
     }
 
     /// Vouch for a contact (D4c): share your petname for them with anyone who
@@ -1204,6 +1246,9 @@ impl<E: Edge> Commands<E> {
         }
         route!(
             app_state(),
+            online(),
+            set_foreground(foreground),
+            set_presence(enabled),
             vouch(petname),
             unvouch(petname),
             repudiate_key(key),
@@ -1790,6 +1835,12 @@ async fn conversation_row(
         unread: summary.unread,
         request: !summary.known,
         stranger_key,
+        others: summary
+            .participants
+            .iter()
+            .filter(|key| !own.contains(key))
+            .map(key_dto)
+            .collect(),
     })
 }
 
@@ -1888,6 +1939,7 @@ mod tests {
 
     impl Emit for TestEdge {
         fn new_messages(&self, _count: usize) {}
+        fn presence_changed(&self) {}
     }
 
     impl Notify for TestEdge {

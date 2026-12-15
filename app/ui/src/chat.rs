@@ -422,6 +422,16 @@ pub(crate) fn ChatView(
                     }
                 }
             >
+                // Anyone else here online: the panel's rows say who.
+                {move || {
+                    let keys = members
+                        .get()
+                        .map(|members| {
+                            members.members.into_iter().filter_map(|row| row.key).collect()
+                        })
+                        .unwrap_or_default();
+                    view! { <crate::OnlineDot keys=keys /> }
+                }}
                 {move || title.get()}
                 " "
                 <span class="dim">
@@ -449,6 +459,7 @@ pub(crate) fn ChatView(
                                                     match member.key {
                                                         Some(key) => view! {
                                                             <div class="row">
+                                                                <crate::OnlineDot keys=vec![key.clone()] />
                                                                 <b
                                                                     class="tappable"
                                                                     on:click=move |_| open_key(key.clone())

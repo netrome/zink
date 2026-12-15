@@ -34,6 +34,8 @@ thread_local! {
     static COMMANDS: Rc<Commands<WebEdge>> = Rc::new(Commands::new(WebEdge));
     /// What the UI registered for `new-messages` (`invoke::on_event`).
     static ON_NEW_MESSAGES: RefCell<Vec<Handler>> = RefCell::default();
+    /// What the UI registered for `presence`.
+    static ON_PRESENCE: RefCell<Vec<Handler>> = RefCell::default();
 }
 
 /// The page's side of the service worker, which keeps the app startable
@@ -96,6 +98,11 @@ pub fn on_new_messages(handler: impl FnMut(JsValue) + 'static) {
     ON_NEW_MESSAGES.with(|handlers| handlers.borrow_mut().push(Rc::new(RefCell::new(handler))));
 }
 
+/// Call `handler` whenever a contact comes online or goes.
+pub fn on_presence(handler: impl FnMut(JsValue) + 'static) {
+    ON_PRESENCE.with(|handlers| handlers.borrow_mut().push(Rc::new(RefCell::new(handler))));
+}
+
 /// What the shared commands need from a browser tab. Holds nothing: the
 /// commands require an edge that is `Send`, and everything a tab offers is
 /// reached through globals.
@@ -108,6 +115,13 @@ impl Emit for WebEdge {
         let handlers: Vec<Handler> = ON_NEW_MESSAGES.with(|handlers| handlers.borrow().clone());
         for handler in handlers {
             (handler.borrow_mut())(JsValue::from(count as u32));
+        }
+    }
+
+    fn presence_changed(&self) {
+        let handlers: Vec<Handler> = ON_PRESENCE.with(|handlers| handlers.borrow().clone());
+        for handler in handlers {
+            (handler.borrow_mut())(JsValue::NULL);
         }
     }
 }

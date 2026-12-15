@@ -311,6 +311,19 @@ pub(crate) fn MeView(
         });
     };
 
+    let set_presence = move |enabled: bool| {
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args {
+                enabled: bool,
+            }
+            match invoke::invoke::<serde::de::IgnoredAny>("set_presence", &Args { enabled }).await {
+                Ok(_) => reload(),
+                Err(e) => err(e),
+            }
+        });
+    };
+
     view! {
         <main>
             <h3>"me"</h3>
@@ -340,6 +353,22 @@ pub(crate) fn MeView(
                     dirty.set(true);
                 }
             />
+            <h3>"online marker"</h3>
+            {move || {
+                let on = state.get().is_none_or(|state| state.presence);
+                view! {
+                    <div class="dim">
+                        {if on {
+                            "while you have zink open, your contacts see a dot by your name"
+                        } else {
+                            "your contacts see no dot for you. they can still tell this device is reachable by writing to it"
+                        }}
+                    </div>
+                    <button class="secondary" on:click=move |_| set_presence(!on)>
+                        {if on { "don't show when i'm here" } else { "show when i'm here" }}
+                    </button>
+                }
+            }}
             <h3>"your relays"</h3>
             <div class="dim">
                 "where your messages wait when you're offline — add one you run, or one a friend shares"

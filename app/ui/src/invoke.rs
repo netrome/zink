@@ -69,11 +69,14 @@ pub fn on_event(event: &'static str, f: impl FnMut(JsValue) + 'static) {
 }
 
 /// Run `f` on every `event` from the command layer, for the page's
-/// lifetime. The command layer has one event.
+/// lifetime.
 #[cfg(feature = "web")]
 pub fn on_event(event: &'static str, f: impl FnMut(JsValue) + 'static) {
-    debug_assert_eq!(event, "new-messages");
-    crate::web::on_new_messages(f);
+    match event {
+        "new-messages" => crate::web::on_new_messages(f),
+        "presence" => crate::web::on_presence(f),
+        unknown => debug_assert!(false, "no such event: {unknown}"),
+    }
 }
 
 #[cfg(not(feature = "web"))]

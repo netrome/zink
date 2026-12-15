@@ -4,8 +4,8 @@ A contact's client shows a dot while I am actively using zink. Downstream of
 [direct-delivery.md](./direct-delivery.md) (the peer path it rides) and
 [sync-primitives.md](./sync-primitives.md) (the peer ALPN).
 
-Status: **receiver and sender built in the client (project 13 S1–S2,
-2026-12-15); no shell drives them yet.** ⚠️ marks open decisions.
+Status: **built through the app (project 13 S1–S3, 2026-12-15); run only
+in browsers so far.** ⚠️ marks open decisions.
 
 ## 1. Goal & non-goals
 
@@ -80,10 +80,17 @@ SyncResult::Noted                // the only answer, whatever the receiver did
 ## 5. Sender
 
 - The edge tells the client when it gains and loses the foreground
-  (`Client::set_foreground(bool)`): Android activity resume/pause, desktop
-  window focus ⚠️, browser Page Visibility. The client owns the loop
+  (`Client::set_foreground(bool)`). The client owns the loop
   (`Client::presence_loop`); the edge spawns it, as with the subscription
   loop.
+- In the app, "foreground" is **the page is visible** (Page Visibility),
+  reported by the UI — the one layer all three shells share, so there is no
+  per-platform code: a backgrounded Android activity, a minimized desktop
+  window and a hidden browser tab all hide the page. On desktop that makes
+  a visible window "here" even when another has the focus: focus would
+  flap the dot on every alt-tab, and each flap drops the held connections.
+  ⚠️ Seen working in browsers only; the Android webview and webkit2gtk
+  still have to be watched doing it on a device (project 13 S4).
 - While foregrounded, every `PING_INTERVAL` send `Here` to each dialable
   device key of each stored contact. Starting values ⚠️: interval 30 s,
   TTL 75 s, `MAX_TTL` 120 s.

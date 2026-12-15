@@ -7,7 +7,7 @@
 use tauri::{AppHandle, Emitter, Manager, State};
 use zink_app_commands::{Commands, Emit, Locate, Notify};
 use zink_app_dto::{
-    AddPreview, AppState, Conversation, ConversationMembers, Inbox, MailboxAnswers, Message,
+    AddPreview, AppState, Conversation, ConversationMembers, Inbox, Key, MailboxAnswers, Message,
     OutgoingImage, PersonPage, QrPayload, RecordPreview, SiblingOffer, SubjectAsk, UnknownMember,
     WhoIsReport,
 };
@@ -23,6 +23,10 @@ struct TauriEdge(AppHandle);
 impl Emit for TauriEdge {
     fn new_messages(&self, count: usize) {
         let _ = self.0.emit("new-messages", count);
+    }
+
+    fn presence_changed(&self) {
+        let _ = self.0.emit("presence", ());
     }
 }
 
@@ -82,6 +86,21 @@ fn spawn_heartbeat() {
 #[tauri::command]
 async fn app_state(commands: State<'_, Shared>) -> Result<AppState, String> {
     commands.app_state().await
+}
+
+#[tauri::command]
+async fn online(commands: State<'_, Shared>) -> Result<Vec<Key>, String> {
+    commands.online().await
+}
+
+#[tauri::command]
+async fn set_foreground(commands: State<'_, Shared>, foreground: bool) -> Result<(), String> {
+    commands.set_foreground(foreground).await
+}
+
+#[tauri::command]
+async fn set_presence(commands: State<'_, Shared>, enabled: bool) -> Result<(), String> {
+    commands.set_presence(enabled).await
 }
 
 #[tauri::command]
@@ -455,6 +474,9 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             app_state,
+            online,
+            set_foreground,
+            set_presence,
             set_profile,
             add_contact,
             preview_contact,

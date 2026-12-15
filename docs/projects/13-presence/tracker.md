@@ -43,12 +43,19 @@ relay change. The design is [presence.md](../../design/presence.md).
 
   Left for S4 to measure: after a contact comes back, our dot can reach
   them up to a minute late (the reach cooldown outranks newer evidence).
-- [ ] **S3 · The shells and the dot.** Foreground signal from each shell
-  (Android resume/pause, desktop window focus, browser Page Visibility); the
-  dot on a person wherever they are listed and in a chat header; the setting
-  on Me, saying plainly what off does and does not hide.
+- [x] **S3 · The shells and the dot.** 2026-12-15. The command layer
+  spawns the ping loop and gains `online`, `set_foreground` and
+  `set_presence`; a `presence` event tells the UI the set changed. The
+  foreground signal is one for all shells: the UI reports Page Visibility.
+  The dot is on People rows, members-panel rows, Chats rows and the chat
+  header; the setting is on Me. `web/e2e`: bob shows as online in alice's
+  people, turns his marker off, and the dot goes within seconds.
+
+  Not covered by a run: Android and desktop (S4, on devices), the dot
+  going when a page is hidden, and expiry without a "gone".
 - [ ] **S4 · Run it and close.** Two real devices plus a browser tab, dots
-  appearing and going. Measure battery and traffic on the phone with the
+  appearing and going — in particular that backgrounding the Android app
+  and minimizing the desktop window hide the page. Measure battery and traffic on the phone with the
   app open, then fix interval, TTL and clamp. Graduate: presence.md status
   and its ⚠️s.
 

@@ -64,6 +64,9 @@ pub struct AppState {
     /// Recognized own devices (D3e) — the me-view's device list, and what
     /// gates the chat view's "introduce my devices" button.
     pub devices: Vec<DeviceRow>,
+    /// Whether this device tells contacts when the user is at the app
+    /// (presence.md §5). On unless turned off; per device.
+    pub presence: bool,
 }
 
 /// One recognized own device (multi-device.md §3).
@@ -347,6 +350,9 @@ pub struct Conversation {
     /// this?" preview handle, opening the person page (S3). `None` on
     /// ordinary conversations.
     pub stranger_key: Option<Key>,
+    /// The other participants' keys — what the row's online marker is
+    /// drawn from (any of them lit). Empty when alone.
+    pub others: Vec<Key>,
 }
 
 /// The chats screen's two lists (groups.md §6, unknown-sender quarantine).
