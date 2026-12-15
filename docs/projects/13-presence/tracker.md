@@ -16,6 +16,7 @@ relay change. The design is [presence.md](../../design/presence.md).
 | Who states presence | **The device's owner volunteers it** to the contacts it chose. Nobody is asked, no relay is involved. |
 | Wire | `SyncOp::Here { ttl_secs }` → `SyncResult::Noted`, appended variants. Peer connection only, never deposited. |
 | What a dot claims | "Said so within the TTL." No dot is no evidence, not "offline". |
+| Pings from non-contacts | **Client policy.** The library never lights a dot for them, but tells the edge; the app ignores it, a bot may act on it. |
 | Default | On, one setting to turn it off. Off stops sending; others still show. |
 
 ## Slices
@@ -23,11 +24,13 @@ relay change. The design is [presence.md](../../design/presence.md).
 - [ ] **S1 · The op and the receiver.** `Here` / `Noted` in
   `zink-protocol`; the handler in `zink-client` with the in-memory
   `online_until` table: contacts only, TTL clamped, `ttl 0` clears, expiry
-  clears, an event on each flip. Confirm a client without the op answers it
+  clears, an event on each flip. A non-contact's ping stores nothing and
+  reaches the edge as a coalesced, bounded report. Confirm a client without the op answers it
   cleanly. Tests on fabricated clocks, per presence.md §8.
 - [ ] **S2 · The sender.** `Client::set_foreground(bool)` and the ping loop:
   every stored contact's dialable keys, dials through the reach ledger, a
-  failed dial leaves nothing behind, "gone" on leaving. The on/off setting
+  failed dial leaves nothing behind, "gone" on leaving, an immediate ping to
+  a contact added while foregrounded. The on/off setting
   in client state. Two clients in a test: one comes to the foreground, the
   other sees it; it leaves, the other stops seeing it.
 - [ ] **S3 · The shells and the dot.** Foreground signal from each shell

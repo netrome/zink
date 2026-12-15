@@ -48,16 +48,27 @@ SyncResult::Noted                // the only answer, whatever the receiver did
 
 ## 4. Receiver
 
-- Accept `Here` only from a stored contact's key (the existing `serves`
-  gate); otherwise ignore. Always answer `Noted`, so declining is invisible.
-- Keep `online_until` per device key, **in memory**, set to
-  `now + min(ttl_secs, MAX_TTL)`. The clamp stops a peer pinning itself
-  green. A fresh process knows nobody is online.
+- Always answer `Noted`, whoever asked and whatever we did with it.
+- From a **stored contact's key**: keep `online_until` per device key, **in
+  memory**, set to `now + min(ttl_secs, MAX_TTL)`. The clamp stops a peer
+  pinning itself green. A fresh process knows nobody is online.
+- From **any other key**: nothing enters the table and no dot can result.
+  The edge is told "this key said here" and decides what that is worth —
+  the gate on strangers is client policy, not a library rule. The app
+  ignores it; a bot with no contacts (the secret santa agent) uses it to
+  notice someone who just added it. It is a hint, not an "added me"
+  protocol: it only arrives if the newcomer has presence on and can reach
+  us.
+- Stranger reports are coalesced to one per key per `PING_INTERVAL`, through
+  a fixed-capacity in-memory set of recently reported keys. When the set is
+  full, further new keys are not reported until entries age out, so fresh
+  keys cannot grow memory or flood the edge.
 - A person is online if any of their keys is — client-side clustering, as
   everywhere else.
 - **Positive-only.** A dot means "said so within the TTL". No dot means "no
   evidence", never "offline": the ping may simply not have got through.
-- The edge gets an event when a key's state flips, including on expiry.
+- The edge gets an event when a contact key's state flips, including on
+  expiry.
 
 ## 5. Sender
 
@@ -68,6 +79,11 @@ SyncResult::Noted                // the only answer, whatever the receiver did
 - While foregrounded, every `PING_INTERVAL` send `Here` to each dialable
   device key of each stored contact. Starting values ⚠️: interval 30 s,
   TTL 75 s, `MAX_TTL` 120 s.
+- Adding a contact while foregrounded pings that contact at once, not on
+  the next tick.
+- Every stored contact is pinged, mutual or not, so a ping tells its
+  receiver "this key holds my record and is here now" — including a
+  receiver who never added us back.
 - Dials spend the reach ledger exactly as sends do, so an offline contact
   costs one bounded dial per cooldown, not one per tick. A contact coming
   online pings us, which is itself the evidence that re-licenses the dial.
@@ -98,6 +114,8 @@ SyncResult::Noted                // the only answer, whatever the receiver did
 ## 8. Tests
 
 Fabricated clocks throughout: a ping lights the key; expiry and `ttl 0`
-clear it; an oversized TTL is clamped; a non-contact's ping is ignored and
-still answered `Noted`; backgrounding stops the loop; a failed dial leaves
+clear it; an oversized TTL is clamped; a non-contact's ping lights nothing, is
+answered `Noted` and reaches the edge once per interval; a full stranger set
+reports no new keys; adding a contact pings it immediately; backgrounding
+stops the loop; a failed dial leaves
 nothing in the outbox.
