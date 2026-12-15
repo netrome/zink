@@ -27,6 +27,18 @@ use crate::ports::clock::{Clock, Instant};
 /// stranger is worth telling the edge about.
 pub(crate) const PING_INTERVAL: Duration = Duration::from_secs(30);
 
+/// The TTL a ping names: two and a half intervals, so one lost ping does not
+/// drop the dot.
+pub(crate) const HERE_TTL_SECS: u32 = 75;
+
+/// How long a ping waits for its answer. A connection can zombify — held
+/// open, answering nothing — and a round must not hang on it.
+pub(crate) const ANSWER_DEADLINE: Duration = Duration::from_secs(5);
+
+/// How long leaving the foreground waits to say "gone" — a courtesy: the
+/// TTL clears the dot anyway.
+pub(crate) const GONE_DEADLINE: Duration = Duration::from_secs(2);
+
 /// The longest a `Here` is believed, whatever TTL it names: a peer cannot
 /// pin itself online.
 pub(crate) const MAX_TTL: Duration = Duration::from_secs(120);
@@ -68,6 +80,38 @@ struct Tables {
     /// Key → when the edge was last told about it.
     strangers: BTreeMap<PublicKey, Instant>,
     next_epoch: u64,
+}
+
+/// The sender's switch (`Client::set_foreground`) and the ping loop's wake-up
+/// call. A nudge that arrives while the loop is busy is kept, not lost: the
+/// loop's next wait returns at once.
+#[derive(Clone, Default)]
+pub(crate) struct Foreground(Arc<ForegroundState>);
+
+#[derive(Default)]
+struct ForegroundState {
+    on: std::sync::atomic::AtomicBool,
+    wake: tokio::sync::Notify,
+}
+
+impl Foreground {
+    pub(crate) fn set(&self, on: bool) {
+        self.0.on.store(on, std::sync::atomic::Ordering::SeqCst);
+        self.nudge();
+    }
+
+    pub(crate) fn is_on(&self) -> bool {
+        self.0.on.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Something the loop should act on now changed.
+    pub(crate) fn nudge(&self) {
+        self.0.wake.notify_one();
+    }
+
+    pub(crate) async fn nudged(&self) {
+        self.0.wake.notified().await;
+    }
 }
 
 /// What the watcher of one lighting should do next.

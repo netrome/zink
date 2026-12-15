@@ -172,6 +172,12 @@ client.after_direct(&[Received])              // the post-drain healing seam
 client.on_presence(sink: Fn(PresenceEvent))   // Online(key) / Offline(key) for
                                               // contacts, Stranger(key) otherwise
 client.online() -> Vec<PublicKey>             // contact device keys lit right now
+client.set_foreground(bool)                   // the edge: the user is at the app / left
+client.presence_loop()                        // edge-spawned, forever: while foregrounded
+                                              // and enabled, `Here` to every contact key
+                                              // each 30 s on a held connection; "gone" on
+                                              // leaving. Never queued, never deposited.
+client.set_presence_enabled(bool) / presence_enabled()  // per device, default on
 // render-before-deliver: `send`/`send_in` = stage + deliver, and an edge that
 // shouldn't wait out delivery (the app) can run the halves itself. Staging is
 // sync + local (seal, store, index, ledger) so the message is renderable the

@@ -30,13 +30,19 @@ relay change. The design is [presence.md](../../design/presence.md).
   and `Client::online()`. A client without the op answers it
   `Error { Malformed }`, pinned by a test. SPEC §5.1 and the §11 row are
   written. No shell uses any of it yet.
-- [ ] **S2 · The sender.** `Client::set_foreground(bool)` and the ping loop:
-  every stored contact's dialable keys, one held connection per contact,
-  dials through the reach ledger, a pre-presence peer's `Malformed` read
-  quietly as "no support", a failed dial leaves nothing behind, "gone" on
-  leaving, an immediate ping to a contact added while foregrounded. The
-  on/off setting in client state. Two clients in a test: one comes to the
-  foreground, the other sees it; it leaves, the other stops seeing it.
+- [x] **S2 · The sender.** 2026-12-15. `Client::set_foreground(bool)` and
+  `Client::presence_loop()`, which the edge spawns: while foregrounded and
+  enabled, `Here` (TTL 75 s) to every stored contact's dialable keys each
+  30 s, on one held connection per key; "gone" on leaving or on turning
+  the setting off. Dials spend the reach ledger; a failed dial queues
+  nothing; a peer that does not know the op is asked once per stay; a
+  contact added while foregrounded is pinged at once. The setting is
+  `Client::set_presence_enabled`, per device, default on. Two wired clients
+  in a test: one comes to the foreground and the other sees it, it leaves
+  and the other stops seeing it.
+
+  Left for S4 to measure: after a contact comes back, our dot can reach
+  them up to a minute late (the reach cooldown outranks newer evidence).
 - [ ] **S3 · The shells and the dot.** Foreground signal from each shell
   (Android resume/pause, desktop window focus, browser Page Visibility); the
   dot on a person wherever they are listed and in a chat header; the setting

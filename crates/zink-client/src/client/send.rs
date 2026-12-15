@@ -798,7 +798,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// next process doesn't re-pay a dial deadline to learn what this one
     /// learned. Best-effort — a failed write costs one extra dial next time,
     /// which is not worth failing a send over.
-    async fn persist_unreachable(&self, now: u64) {
+    pub(super) async fn persist_unreachable(&self, now: u64) {
         let entries = self.reach.unreachable_snapshot(now);
         if let Err(error) = self.state.save_unreachable(&entries).await {
             tracing::debug!(%error, "could not persist unreachable peers");

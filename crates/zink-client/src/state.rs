@@ -956,6 +956,19 @@ impl<S: Store> ClientState<S> {
             .collect()
     }
 
+    /// Whether this device volunteers presence (presence.md §5). On unless
+    /// the user turned it off.
+    pub async fn presence_enabled(&self) -> bool {
+        self.read_text("presence")
+            .await
+            .is_none_or(|content| content.trim() != "off")
+    }
+
+    pub async fn set_presence_enabled(&self, enabled: bool) -> Result<(), Error> {
+        let content: &[u8] = if enabled { b"on\n" } else { b"off\n" };
+        self.write("presence", content).await
+    }
+
     // ===== the lens-sync store (project 7 S6, lens-sync.md) =====
 
     /// The channel this device emits lens ops into (lens-sync.md §3).

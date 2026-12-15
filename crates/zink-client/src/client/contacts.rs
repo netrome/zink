@@ -308,6 +308,9 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                     petname: petname.clone(),
                 })
                 .await;
+                // A new contact hears "here" now, not at the next tick
+                // (presence.md §5).
+                self.foreground.nudge();
             }
             [(existing_name, existing)] => {
                 if *existing_name != petname {

@@ -4,8 +4,8 @@ A contact's client shows a dot while I am actively using zink. Downstream of
 [direct-delivery.md](./direct-delivery.md) (the peer path it rides) and
 [sync-primitives.md](./sync-primitives.md) (the peer ALPN).
 
-Status: **receiver built (project 13 S1, 2026-12-15); sender and UI to
-come.** ⚠️ marks open decisions.
+Status: **receiver and sender built in the client (project 13 S1–S2,
+2026-12-15); no shell drives them yet.** ⚠️ marks open decisions.
 
 ## 1. Goal & non-goals
 
@@ -81,8 +81,9 @@ SyncResult::Noted                // the only answer, whatever the receiver did
 
 - The edge tells the client when it gains and loses the foreground
   (`Client::set_foreground(bool)`): Android activity resume/pause, desktop
-  window focus ⚠️, browser Page Visibility. The client owns the loop; the
-  edge spawns it, as with the subscription loop.
+  window focus ⚠️, browser Page Visibility. The client owns the loop
+  (`Client::presence_loop`); the edge spawns it, as with the subscription
+  loop.
 - While foregrounded, every `PING_INTERVAL` send `Here` to each dialable
   device key of each stored contact. Starting values ⚠️: interval 30 s,
   TTL 75 s, `MAX_TTL` 120 s.
@@ -97,8 +98,17 @@ SyncResult::Noted                // the only answer, whatever the receiver did
 - Dials spend the reach ledger exactly as sends do, so an offline contact
   costs one bounded dial per cooldown, not one per tick. A contact coming
   online pings us, which is itself the evidence that re-licenses the dial.
-- **On by default**, one setting to turn it off. Off means we send nothing;
-  we still show others. Recipients, interval and the dot itself are client
+  ⚠️ Not instantly: the ledger honours a running cooldown over newer
+  evidence, so after a contact comes back our dot can reach them up to a
+  minute late. Measure before changing the ledger's precedence.
+- A peer that answers a ping with anything but `Noted` is not asked again
+  during that stay in the foreground, and is not counted unreachable.
+- A held connection that stops answering is dropped and redialed at the
+  next tick; the TTL (two and a half intervals) covers the one missed ping.
+- **On by default**, one setting to turn it off
+  (`Client::set_presence_enabled`, kept per device). Off means we send
+  nothing — turning it off while foregrounded says "gone" — and we still
+  show others. Recipients, interval and the dot itself are client
   policy and stay out of `zink-protocol`.
 
 ## 6. Costs, accepted

@@ -127,6 +127,9 @@ pub struct Client<
     /// Who said "here" (project 13), shared with the router that hears it.
     /// See `crate::presence`.
     presence: crate::presence::Presence<C>,
+    /// Whether the user is at the app, as the edge last said — what the
+    /// ping loop (`presence_loop`) runs on.
+    foreground: crate::presence::Foreground,
 }
 
 /// The native production constructors: they read keys from disk, keep state
@@ -312,6 +315,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             direct_sink,
             reach,
             presence,
+            foreground: crate::presence::Foreground::default(),
             clock,
             wall_clock,
             rng,
