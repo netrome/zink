@@ -178,7 +178,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                 &self.clock,
             )
             .await?;
-            net::register(&connection, relay, self.config.wake_url.as_ref()).await
+            net::register(&connection, relay, self.wake_url().as_ref()).await
         });
         n0_future::join_all(registrations).await
     }
@@ -605,6 +605,42 @@ mod tests {
             "{outcomes:?}"
         );
         assert!(client.home_relays().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn register_at__should_carry_the_wake_url_the_edge_last_set() {
+        // Given
+        let relay = DeviceKey::from_seed([73; 32]).public();
+        let net = TestTransport::new();
+        let client = Client::with_transport(
+            test_device(),
+            TestStore::new(),
+            ClientConfig::default(),
+            TestClock::new(),
+            TestWallClock::new(T0),
+            net.clone(),
+        )
+        .await;
+        let before = net.dial.connect(&relay);
+        before.reply(registered_frame());
+        let after = net.dial.connect(&relay);
+        after.reply(registered_frame());
+        let relays = mailbox_only(&mailbox_spec(&relay));
+        let wake = zink_protocol::WakeUrl::new("https://push.example/fcm/token").unwrap();
+        let register =
+            |wake| zink_protocol::MailboxRequest::new(zink_protocol::MailboxOp::Register { wake });
+
+        // When: registered before the edge has a wake URL, then after
+        client.register_at(&relays).await;
+        let changed = client.set_wake_url(Some(wake.clone()));
+        let again = client.set_wake_url(Some(wake.clone()));
+        client.register_at(&relays).await;
+
+        // Then
+        assert!(changed);
+        assert!(!again);
+        assert_eq!(before.requests(), [register(None).to_bytes()]);
+        assert_eq!(after.requests(), [register(Some(wake)).to_bytes()]);
     }
 
     #[tokio::test]

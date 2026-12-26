@@ -22,7 +22,7 @@ use zink_client::{
     Client, Error, PresenceEvent, RecordMatch, RecordUpdate, RelaySource, ResolvedName, hex,
 };
 use zink_protocol::{
-    BlobDraft, BlobHash, BlobKind, ContactRecord, MessageId, PublicKey, RelayEntry,
+    BlobDraft, BlobHash, BlobKind, ContactRecord, MessageId, PublicKey, RelayEntry, WakeUrl,
 };
 
 /// Everything a shell provides, as one bound. Blanket-implemented.
@@ -68,6 +68,11 @@ pub struct Commands<E> {
     client: tokio::sync::OnceCell<Arc<Client>>,
     subscribed: Mutex<HashSet<String>>,
     notified: Arc<Mutex<HashSet<[u8; 32]>>>,
+    /// The device's wake URL as the shell last gave it (`set_wake_url`),
+    /// kept here so a client opened later starts with it.
+    wake_url: Mutex<Option<WakeUrl>>,
+    /// What `wake` drained and `settle` has not yet healed.
+    unsettled: Mutex<Vec<zink_client::Received>>,
 }
 
 impl<E: Edge> Commands<E> {
@@ -77,6 +82,8 @@ impl<E: Edge> Commands<E> {
             client: tokio::sync::OnceCell::new(),
             subscribed: Mutex::default(),
             notified: Arc::default(),
+            wake_url: Mutex::default(),
+            unsettled: Mutex::default(),
         }
     }
 
@@ -100,6 +107,9 @@ impl<E: Edge> Commands<E> {
                     .await
                     .map(Arc::new)
                     .map_err(String::from)?;
+                // Before anything registers: a register without the wake
+                // URL would clear the one the relays hold.
+                client.set_wake_url(self.wake_url.lock().expect("wake url lock").clone());
                 // Direct delivery (D5): a peer hands the message straight to
                 // this device, so there is no mailbox and no nudge — this sink
                 // is the only live signal. Treated exactly like a nudge drain:
@@ -1215,29 +1225,77 @@ impl<E: Edge> Commands<E> {
         Ok(report.received.len())
     }
 
-    /// What a push wake does (project 14): drain every home relay once and
-    /// notify for what arrived, returning how many messages that was. The
-    /// notifications are composed here, after local decrypt; the push
-    /// carried nothing.
+    /// The shell's statement of where this device's relays may send a
+    /// content-free wake (project 14): a push gateway URL carrying the
+    /// device's push token on a phone, `None` where nothing can be woken.
+    /// Every registration carries it from here on. If the client is
+    /// already open and this changed the URL, the home relays are told
+    /// now; a relay that cannot be reached learns it at the next register.
+    pub async fn set_wake_url(&self, wake: Option<String>) -> Result<(), String> {
+        let wake = wake
+            .map(WakeUrl::new)
+            .transpose()
+            .map_err(|e| format!("wake url: {e}"))?;
+        *self.wake_url.lock().expect("wake url lock") = wake.clone();
+        let Some(client) = self.client.get() else {
+            return Ok(());
+        };
+        if client.set_wake_url(wake)
+            && let Err(error) = client.register_at_home_relays().await
+        {
+            tracing::warn!(%error, "wake url not registered at every home relay yet");
+        }
+        Ok(())
+    }
+
+    /// What a push wake does first (project 14): drain every home relay
+    /// once and notify for what arrived, returning how many messages that
+    /// was. The notifications are composed here, after local decrypt; the
+    /// push carried nothing.
     ///
-    /// Starts no live-delivery loops. A wake has seconds to finish, and the
-    /// shell must know when it is done: a loop's own drain would notify
-    /// after this call returned.
+    /// Nothing slower happens here. Healing what arrived can wait out a
+    /// peer's connect deadline, and a wake that ran out of time before
+    /// notifying would have stored the messages and shown none of them;
+    /// the shell calls `settle` for that once the notifications are up.
+    ///
+    /// Starts no live-delivery loops: a loop's own drain would notify
+    /// after this call had returned.
     pub async fn wake(&self) -> Result<usize, String> {
         let client = self.opened().await?;
         let relays = client.home_relays().await;
         if relays.is_empty() {
             return Ok(0);
         }
-        let report = client.recv(&relays).await?;
+        let report = client.drain(&relays).await?;
         for failure in &report.failed {
             tracing::warn!(relay = %failure.relay, error = %failure.error, "relay not drained");
         }
-        if !report.received.is_empty() {
-            self.edge.new_messages(report.received.len());
+        let count = report.received.len();
+        if count > 0 {
+            self.edge.new_messages(count);
             notify_arrivals(&self.edge, &client, &self.notified, &report.received).await;
         }
-        Ok(report.received.len())
+        self.unsettled
+            .lock()
+            .expect("unsettled lock")
+            .extend(report.received);
+        Ok(count)
+    }
+
+    /// What a push wake does with the time it has left: heal what `wake`
+    /// drained (missing history, unknown members, stale records) and retry
+    /// the outbox. Best-effort; the shell bounds it.
+    pub async fn settle(&self) {
+        let received = std::mem::take(&mut *self.unsettled.lock().expect("unsettled lock"));
+        let Some(client) = self.client.get() else {
+            return;
+        };
+        client.after_drain(&received).await;
+        if !received.is_empty() {
+            // Healing may have pulled in the ancestors that make a
+            // conversation whole.
+            self.edge.new_messages(received.len());
+        }
     }
 }
 

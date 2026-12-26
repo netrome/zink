@@ -42,10 +42,12 @@ fn process(data_dir: PathBuf) -> &'static Process {
             app: OnceLock::new(),
             unshown: Mutex::default(),
         }));
-        Process {
-            commands: Arc::new(Commands::new(edge.clone())),
-            edge,
-        }
+        let commands = Arc::new(Commands::new(edge.clone()));
+        // Before the client can open and register: a register without the
+        // wake URL would clear the one the relays hold.
+        #[cfg(target_os = "android")]
+        wake::restore_wake_url(&commands, &edge.0.data_dir);
+        Process { commands, edge }
     })
 }
 

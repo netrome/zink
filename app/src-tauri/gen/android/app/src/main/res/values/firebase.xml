@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Firebase project this build receives pushes through (project 14).
-     Firebase initialises itself from these four strings at process start;
-     they stand in for google-services.json and its Gradle plugin. They are
-     identifiers, not secrets: every APK carries them. A fork replaces them
-     with its own project's and runs its own push gateway. -->
+<!-- How this build is woken (project 14, docs/design/push-wake.md): the
+     Firebase project it receives pushes through, and the push gateway that
+     holds that project's sending key. The two go together, so a fork
+     replaces all five values with its own project's and its own gateway's.
+
+     Firebase initialises itself from the first four strings at process
+     start; they stand in for google-services.json and its Gradle plugin.
+     They are identifiers, not secrets: every APK carries them. -->
 <resources>
     <string name="project_id" translatable="false">zink-push</string>
     <string name="google_app_id" translatable="false">1:700028197836:android:13d31169851eb0483fdb69</string>
     <string name="google_api_key" translatable="false">AIzaSyCDwguoTHU7OSmx-W0Ak2jbOi-l8IvPbAo</string>
     <string name="gcm_defaultSenderId" translatable="false">700028197836</string>
+    <string name="zink_push_gateway" translatable="false">https://push.zink.blankfors.se</string>
 </resources>

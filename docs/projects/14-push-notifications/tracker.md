@@ -98,7 +98,7 @@ relay drop the stored wake URL.
 | FCM message shape | Data-only, `priority: HIGH`, one fixed `collapse_key`, so a phone that was offline gets one wake rather than a backlog. |
 | What the phone does on wake | **Drain, then notify through the existing rules** (petname and preview after local decrypt, own devices silent). A generic "New message" posted straight from the push is rejected as the main path: send-to-self deposits every message to sibling devices, and only the device can tell a sibling from a contact (`notify_arrivals`), so a generic notification would buzz the phone for your own laptop's messages. |
 | Running Rust on wake | A JNI entry point in the app's Rust library that opens the client without the Activity or webview, drains every relay once, and returns the notifications for Kotlin to post. If the app's own client is already running in the process, the wake only tells it to drain. One process-wide guard keeps the two from opening the store at once. **This is the risk spike (S3).** |
-| When the drain can't finish in the wake window | ⚠️ Open. Lean: post a generic "New messages" only in that case, accepting a rare false positive for own-device sends; the alternative is silence until the app is opened. |
+| When the drain can't finish in the wake window | **Built as proposed (S4): a content-free "New messages".** A rare false positive for own-device sends; the alternative was silence until the app is opened. ⚠️ Not confirmed by the user. |
 | Wakes for own-device messages | ⚠️ Open. The relay cannot tell a sibling from a contact, so messages sent from your laptop wake your phone, which drains and stays silent. Google may deprioritise high-priority pushes that do not produce a notification. Lean: accept and measure in the live run. The escape hatch is the device registering sender keys the relay should not wake for, which tells the relay which keys are siblings (mailbox-rendezvous-push.md §9 says it never learns that) and so needs its own decision. |
 | Which URLs a relay will POST to | **Resolved in S1 (2026-11-28): operator policy, `WakePolicy`.** Default `public`: `https` only, no redirects, and addresses that are or resolve to loopback, private, link-local, or reserved ranges are refused. `--wake-hosts` narrows that to named gateways, `--wake off` disables wakes, `--wake dev` allows `http` and private addresses for local testing. Allow-list-only was rejected as the default because every relay operator would have to opt in to each gateway. |
 | Where the gateway URL comes from | **A build-time constant in the app shell**, since the gateway is bound to the APK's Firebase project. Not a user setting. Desktop registers `None`. |
@@ -228,13 +228,25 @@ relay drop the stored wake URL.
     back to public DNS servers, and that a `panic = "abort"` build (the
     release profile) aborts on the first lookup instead. Release builds
     evidently run, so this is unexplained and worth a check in S4.
-- **S4 · FCM wake in the app.** Firebase config, the token file, the
-  wake URL in `register`, the wake service calling the drain, and
-  notifications posted from the result. The "who notifies, with what
-  title and body" logic already lives in the shared command crate
-  (`app/commands`, project 11 S5) behind the `Notify` edge port; the
-  headless path calls it with its own `Notify` adapter, which collects
-  the notifications for Kotlin to post.
+- **S4 · FCM wake in the app.** Built 2026-12-26; rationale in
+  [push-wake.md](../../design/push-wake.md).
+  - [x] The wake URL. Kotlin builds it from the gateway address and the
+    FCM token, keeps it in a file, and tells the client when it changes;
+    a process started by a push reads the file. `Client::set_wake_url`
+    replaces `ClientConfig::wake_url`, since a token changes under a
+    running app; `Commands::set_wake_url` registers again at the home
+    relays when the URL is new.
+  - [x] Notify before healing. `Client::recv` is now `drain` then
+    `after_drain`; a wake runs `Commands::wake` (drain and notify, at
+    most 10 s), Kotlin posts, then `Commands::settle` heals inside what
+    is left of 18 s.
+  - [x] Wake notifications use the channel the app's own do, so the user
+    has one setting for both.
+  - [x] The spike's token-in-logcat is gone; each wake's timings are
+    still logged, and shown as a notification in debug builds only.
+  - A relay's refusal of the wake URL stays a log line, not UI.
+  - [ ] On a phone: a message sent to a closed app notifies with nothing
+    done by hand.
 - **S5 · Live run.** Two phones and a laptop on the home relay and the
   deployed gateway. Done when: a message to a phone that has been
   screen-off and unplugged for over an hour, app swiped away, notifies
@@ -260,7 +272,7 @@ relay drop the stored wake URL.
 - **`docs/design/live-delivery.md` §5:** the foreground service is no
   longer the wake mechanism.
 - **New `docs/design/push-wake.md`:** the durable rationale from this
-  tracker, graduated when S4 lands.
+  tracker. Written with S4.
 - **New ADR** (0006, the next free number): a centralized push gateway as a role distinct from relays, tied
   to tenets 5 and 9, with what it trusts and the escape hatches below.
 - **DEV-SETUP:** Firebase project setup and the gateway deploy.

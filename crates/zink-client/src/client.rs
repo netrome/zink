@@ -69,12 +69,6 @@ pub struct ClientConfig {
     /// What this device accepts from peers pushing blobs to it directly
     /// (project 10 phase B); see `blobs::BlobLimits`.
     pub blob_limits: crate::blobs::BlobLimits,
-    /// Where this device's relays may send a content-free wake when its
-    /// mail sits undrained (project 14). Sent with every `Register`, so
-    /// each relay holds the current one; `None` (the default) clears it.
-    /// Where the URL comes from is the edge's business: a push token on a
-    /// phone, nothing on a desktop.
-    pub wake_url: Option<zink_protocol::WakeUrl>,
 }
 
 impl Default for ClientConfig {
@@ -83,7 +77,6 @@ impl Default for ClientConfig {
             connect_timeout: Duration::from_secs(10),
             close_deadline: Duration::from_secs(5),
             blob_limits: crate::blobs::BlobLimits::default(),
-            wake_url: None,
         }
     }
 }
@@ -125,6 +118,9 @@ pub struct Client<
     /// The blob side of serving (project 10 phase B): pulls what peers push
     /// off the transport, gated as `_serve_task` gates `Deliver`.
     _blob_task: n0_future::task::AbortOnDropHandle<()>,
+    /// Where this device's relays may send a content-free wake (project
+    /// 14); see `set_wake_url`. Not held across an await.
+    wake_url: std::sync::Mutex<Option<zink_protocol::WakeUrl>>,
     /// The edge's sink for directly-delivered messages (D5), shared with the
     /// router's handler. Registered after open via `on_direct_delivery`.
     direct_sink: crate::sync::DirectSink,
@@ -319,6 +315,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             refreshed: who_is::RefreshLedger::default(),
             _serve_task: serve_task,
             _blob_task: blob_task,
+            wake_url: std::sync::Mutex::default(),
             direct_sink,
             reach,
             presence,
@@ -341,6 +338,33 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             }
         }
         client
+    }
+
+    /// Set where this device's relays may send a content-free wake when
+    /// its mail sits undrained (project 14). Sent with every `Register`
+    /// from here on, so each relay comes to hold the current one; `None`
+    /// (what a client starts with) clears it. Returns whether this changed
+    /// the URL, which is the edge's cue to register again now.
+    ///
+    /// In memory only, and set by the edge because where the URL comes
+    /// from is the edge's business: a push token on a phone, nothing on a
+    /// desktop. A token changes under the app while it runs, so this is a
+    /// setter and not construction-time config.
+    pub fn set_wake_url(&self, wake: Option<zink_protocol::WakeUrl>) -> bool {
+        let mut held = self
+            .wake_url
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let changed = *held != wake;
+        *held = wake;
+        changed
+    }
+
+    pub(crate) fn wake_url(&self) -> Option<zink_protocol::WakeUrl> {
+        self.wake_url
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Register the edge's sink for **directly delivered** messages (D5):

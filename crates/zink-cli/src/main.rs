@@ -1143,11 +1143,13 @@ async fn open_client(flags: &[(String, String)]) -> Result<Client, String> {
             .map_err(|e| format!("--close-deadline-ms: {e}"))?;
         config.close_deadline = std::time::Duration::from_millis(ms);
     }
+    let client = Client::open_with(&single(flags, "--key")?, config).await?;
     if let Some(url) = optional(flags, "--wake-url")? {
-        config.wake_url =
-            Some(zink_protocol::WakeUrl::new(url).map_err(|e| format!("--wake-url: {e}"))?);
+        client.set_wake_url(Some(
+            zink_protocol::WakeUrl::new(url).map_err(|e| format!("--wake-url: {e}"))?,
+        ));
     }
-    Ok(Client::open_with(&single(flags, "--key")?, config).await?)
+    Ok(client)
 }
 
 /// `--flag value` pairs in order, plus positional args.

@@ -101,6 +101,16 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// down there is no partial result to protect, and edges keep rendering
     /// the precise message they always did.
     pub async fn recv(&self, relays: &[RelayEntry]) -> Result<RecvReport, Error> {
+        let report = self.drain(relays).await?;
+        self.after_drain(&report.received).await;
+        Ok(report)
+    }
+
+    /// The first half of `recv`: the mail is fetched, opened and stored,
+    /// and nothing else has happened yet. For an edge with a deadline (a
+    /// push wake has seconds), which must show what arrived before the
+    /// slower work in `after_drain`, and owes that call afterwards.
+    pub async fn drain(&self, relays: &[RelayEntry]) -> Result<RecvReport, Error> {
         // Concurrent per relay (De6d): De6a stopped one dead relay losing
         // another's mail, but left the *deadlines* additive — two relays with
         // the first down cost two `connect_timeout`s to drain one mailbox.
@@ -138,20 +148,26 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         if !received.is_empty() {
             tracing::info!(count = received.len(), "drained (poll)");
         }
-        // Auto-sync (D0d): heal orphaned conversations before returning, so
-        // the caller sees a threadable history. Cheap when nothing is
-        // orphaned (one missing-ancestors scan per touched conversation).
-        self.auto_sync(&received).await;
-        self.auto_who_is(&received).await;
-        self.auto_rewrap(&received).await;
-        self.auto_refresh(&received).await;
+        Ok(RecvReport { received, failed })
+    }
+
+    /// The second half of `recv`, for what a `drain` returned: heal, then
+    /// retry what is owed. Every step may dial a peer and wait out a
+    /// connect deadline, which is why a hurried edge runs it apart.
+    pub async fn after_drain(&self, received: &[Received]) {
+        // Auto-sync (D0d): heal orphaned conversations, so the caller sees
+        // a threadable history. Cheap when nothing is orphaned (one
+        // missing-ancestors scan per touched conversation).
+        self.auto_sync(received).await;
+        self.auto_who_is(received).await;
+        self.auto_rewrap(received).await;
+        self.auto_refresh(received).await;
         // Sibling lens ops adopt after every arrival path (lens-sync.md §5).
         self.adopt_lens_ops().await;
         // Post-drain flush (live-delivery.md §2): we're evidently online,
         // so retry anything still owed. Best-effort — a recv must not fail
         // because a *different* relay is down.
         let _ = self.flush_outbox().await;
-        Ok(RecvReport { received, failed })
     }
 
     /// One relay's full drain: connect, register (a registered connection is
@@ -171,7 +187,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             &self.clock,
         )
         .await?;
-        net::register(&connection, relay, self.config.wake_url.as_ref()).await?;
+        net::register(&connection, relay, self.wake_url().as_ref()).await?;
         self.drain_connection(relay, &connection, seen).await
     }
 
@@ -219,7 +235,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             &self.clock,
         )
         .await?;
-        net::register(&connection, relay, self.config.wake_url.as_ref()).await?;
+        net::register(&connection, relay, self.wake_url().as_ref()).await?;
         tracing::info!(relay = relay.mailbox, "subscription live (registered)");
         // Catch up on what arrived while we were away *first* — incoming
         // messages take priority over retrying the outbox. Flushing before

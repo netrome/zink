@@ -4,27 +4,23 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.os.Process
 import android.os.SystemClock
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import java.io.File
 import org.json.JSONObject
 
 /**
- * The push wake (project 14). FCM starts this service when the push
- * gateway forwards a relay's wake, with or without the rest of the app
- * running. The push carries nothing: the Rust client drains the mailboxes,
- * decrypts locally and says which notifications to post.
- *
- * S3 spike: every wake also logs its timings and posts them on a
- * "Wake diagnostics" channel, and the token is written to logcat.
+ * The push wake (project 14, docs/design/push-wake.md). FCM starts this
+ * service when the push gateway forwards a relay's wake, with or without
+ * the rest of the app running. The push carries nothing: the Rust client
+ * drains the mailboxes, decrypts locally and says which notifications to
+ * post.
  */
 class WakeService : FirebaseMessagingService() {
   override fun onNewToken(token: String) {
-    savePushToken(token)
+    PushRegistration.tokenIs(this, token)
   }
 
   override fun onMessageReceived(message: RemoteMessage) {
@@ -40,24 +36,37 @@ class WakeService : FirebaseMessagingService() {
       val notification = notifications.getJSONObject(i)
       postMessage(notification.getString("title"), notification.getString("body"))
     }
+    val failed = !report.isNull("error")
+    if (failed) {
+      // A relay asked for this wake because mail is waiting, and it could
+      // not be fetched in time. Say so without content, which is all that
+      // is known here.
+      postMessage("zink", "New messages")
+    }
+
+    // The slower work, once the notifications are up.
+    settle()
+    val totalMs = SystemClock.elapsedRealtime() - arrived
 
     val outcome =
-      if (report.isNull("error")) "${report.getInt("received")} msgs"
-      else "FAILED: ${report.getString("error")}"
+      if (failed) "FAILED: ${report.getString("error")}" else "${report.getInt("received")} msgs"
     // Priority 1 is high, 2 is normal: a delivered priority below the
     // original means Google deprioritised the push.
     val summary =
-      "wake: $outcome · drain $drainMs ms · process age $processAgeMs ms" +
+      "wake: $outcome · drain $drainMs ms · total $totalMs ms · process age $processAgeMs ms" +
         " · app running ${report.getBoolean("app_running")} · transit $transitMs ms" +
         " · priority ${message.originalPriority}→${message.priority}"
     diagLog(summary)
-    postDiagnostics(summary)
+    if (BuildConfig.DEBUG) postDiagnostics(summary)
   }
 
   private fun postMessage(title: String, body: String) {
     val manager = getSystemService(NotificationManager::class.java)
+    // The channel the app's own notifications use (the Tauri notification
+    // plugin's default), so a message looks the same whichever path
+    // posted it and the user has one setting for both.
     manager.createNotificationChannel(
-      NotificationChannel(MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH)
+      NotificationChannel(MESSAGES, "Default", NotificationManager.IMPORTANCE_DEFAULT)
     )
     val open =
       PendingIntent.getActivity(
@@ -77,6 +86,7 @@ class WakeService : FirebaseMessagingService() {
     manager.notify(nextId(), notification)
   }
 
+  /** Debug builds only: each wake's timings, readable without a cable. */
   private fun postDiagnostics(summary: String) {
     val manager = getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(
@@ -95,11 +105,17 @@ class WakeService : FirebaseMessagingService() {
   /** Distinct per notification, so one never replaces another. */
   private fun nextId(): Int = (SystemClock.elapsedRealtimeNanos() and 0x7fffffff).toInt()
 
-  /** Drains the mailboxes; returns the wake report as JSON (src/wake.rs). */
+  /**
+   * Drains the mailboxes and returns the wake report as JSON: what to
+   * notify, or why it failed (src/wake.rs). Answers within 10 seconds.
+   */
   private external fun wake(dataDir: String): String
 
+  /** Heals what `wake` drained, within what is left of the wake's time. */
+  private external fun settle()
+
   companion object {
-    private const val MESSAGES = "zink-messages"
+    private const val MESSAGES = "default"
     private const val DIAGNOSTICS = "zink-wake-diagnostics"
 
     init {
@@ -107,15 +123,4 @@ class WakeService : FirebaseMessagingService() {
       System.loadLibrary("zink_app_lib")
     }
   }
-}
-
-/**
- * Keeps the current FCM token where the Rust side can read it when it
- * builds this device's wake URL, and (S3 spike) prints it to logcat.
- */
-fun Context.savePushToken(token: String) {
-  try {
-    File(dataDir, "fcm-token").writeText(token)
-  } catch (_: Exception) {}
-  diagLog("fcm token: $token")
 }

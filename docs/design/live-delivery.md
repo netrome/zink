@@ -201,6 +201,11 @@ connect → register → flush outbox → drain (fetch/ack) → loop {
 
 ## 5. Android: foreground service + Doze (the risk spike)
 
+> **No longer the only wake (project 14).** A phone whose process Android
+> froze or killed is now woken by a push: [push-wake.md](./push-wake.md).
+> The foreground service below still runs beside it; whether it stays is
+> decided after that project's live run.
+
 The reason C4 is flagged 🚩. Unknowns paper can't resolve:
 
 - **FGS mechanics** *(shipped shape, C4c: even simpler than planned — the

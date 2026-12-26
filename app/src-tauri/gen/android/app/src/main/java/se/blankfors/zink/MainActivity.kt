@@ -19,7 +19,9 @@ class MainActivity : TauriActivity() {
     requestBatteryExemption()
     // The push token (project 14): fetched on every launch, since
     // `onNewToken` only fires when it changes.
-    FirebaseMessaging.getInstance().token.addOnSuccessListener { savePushToken(it) }
+    FirebaseMessaging.getInstance().token.addOnSuccessListener {
+      PushRegistration.tokenIs(this, it)
+    }
   }
 
   /**
