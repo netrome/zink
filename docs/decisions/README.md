@@ -36,3 +36,4 @@ Copy [`0000-template.md`](./0000-template.md). Next number, kebab-case title,
 | [0003](./0003-per-user-homed-multi-relay.md) | Per-user homed, multi-relay connectivity (never a shared relay) | Accepted | 5, 9 |
 | [0004](./0004-time-and-transport-behind-ports.md) | Time and transport behind ports in the client (addenda: timing entropy, storage) | Accepted | 6, 7 |
 | [0005](./0005-browser-client-second-shell.md) | The browser client is a second shell over the same client (supersedes 0001's deferral) | Accepted | 5, 9 |
+| [0006](./0006-push-gateway-as-a-separate-role.md) | A push gateway is its own role: central, stateless, outside the protocol | Accepted | 4, 5, 9 |

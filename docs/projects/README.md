@@ -24,7 +24,7 @@ Start a new effort as the next number: `docs/projects/N-name/`.
 | 11 | PWA — the browser client, as a second shell over the same core | ✅ complete (2026-12-13) | [11-pwa/tracker.md](./11-pwa/tracker.md) |
 | 12 | Invite fast path — from link to chat in one screen | ✅ complete (2026-12-14) | [12-invite-fast-path/tracker.md](./12-invite-fast-path/tracker.md) |
 | 13 | Presence — the online marker, volunteered peer to peer | ✅ complete (2026-12-15) | [13-presence/tracker.md](./13-presence/tracker.md) |
-| 14 | Push notifications — a wake URL, a stateless gateway, FCM | 🚧 in progress (started 2026-11-28) | [14-push-notifications/tracker.md](./14-push-notifications/tracker.md) |
+| 14 | Push notifications — a wake URL, a stateless gateway, FCM | ✅ complete (2026-12-26) | [14-push-notifications/tracker.md](./14-push-notifications/tracker.md) |
 
 *Projects 1–2 closed the same day; project 2 ran parallel to the tail of
 project 1. Projects 3–4 are the post-MVP engineering-excellence iterations:
