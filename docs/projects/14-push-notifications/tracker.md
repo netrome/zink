@@ -104,7 +104,7 @@ relay drop the stored wake URL.
 | Where the gateway URL comes from | **A build-time constant in the app shell**, since the gateway is bound to the APK's Firebase project. Not a user setting. Desktop registers `None`. |
 | Firebase config in the APK | Lean: initialise Firebase from explicit options (project id, app id, API key, sender id) in a small committed config file, without the `google-services` Gradle plugin. These values are public identifiers, not secrets. Confirm in S4. |
 | Token from Kotlin to Rust | Kotlin writes the current token to a file in the app's data directory (on start and on `onNewToken`); the app shell reads it when it builds the wake URL for `register`. No plugin bridge. |
-| Where the service-account key lives | ⚠️ Open: the gateway host must hold it. If the gateway runs on zep, that puts a secret on the build server. |
+| Where the service-account key lives | **Resolved 2026-12-26: on the gateway host, as a secret its config manages.** The key belongs to a service account that can only send FCM messages, not the Firebase project's admin key. On zep it is an agenix secret handed to the service as a systemd credential, readable by no login account. |
 | The foreground service | Stays until the live run proves the push path, then a separate decision: retire it (and the permanent "zink is connected" notification and battery-exemption prompt), or keep it as the path for phones without Google Play Services. Its manifest justification ("no push service exists in this system") must change either way. |
 
 ## Constraints fixed by canon
@@ -158,13 +158,13 @@ relay drop the stored wake URL.
     that runs the relay's own wake sender through a served gateway
     (`tests/wake_path.rs`). `deploy/zink-push.service` and DEV-SETUP §7
     cover the Firebase project and the deploy.
-  - [ ] Live check against real FCM: a `curl` to the deployed gateway
-    with a real token produces a delivery. Needs the Firebase project,
-    a gateway host, and a token from S3's debug build.
+  - [x] Live check against real FCM (2026-12-26): a `curl` to the
+    gateway deployed on zep (`push.zink.blankfors.se`, the key in agenix)
+    with a real token returned `204` and woke the phone.
   - No crate new to the lockfile: every dependency was already compiled
     in through iroh.
   - The FCM token alphabet the gateway accepts (URL-unreserved
-    characters and `:`) is an assumption until S3 sees a real token.
+    characters and `:`) held for the first real token.
   - The gateway rate-limits per token only. A stranger posting made-up
     tokens costs one FCM request each; a per-source limit belongs in
     the reverse proxy if that is ever abused.
@@ -198,7 +198,36 @@ relay drop the stored wake URL.
     notify after the wake had returned its notifications.
   - This build registers no wake URL (S4), so a wake is sent by hand:
     `curl -X POST https://<push-host>/fcm/<token>`.
-  - [ ] The measurements, on a real phone.
+  - [x] First measurements (2026-12-26), one phone, debug build, wakes
+    sent by hand through the deployed gateway. The phone was unplugged
+    for the cold wake:
+
+    | Wake | Process age at push | Messages | Drain | FCM transit | Priority |
+    |---|---|---|---|---|---|
+    | Process alive, no app in it | 5205 ms | 0 | 165 ms | 312 ms | high, kept |
+    | Cold, after a reboot | 600 ms | 3 | 5602 ms | 904 ms | high, kept |
+
+    The cold wake posted its three notifications with name and preview,
+    with no Activity or webview. This is also S2's live check: `204`
+    from the gateway for a real token.
+  - **Correction for S4: notify before healing.** `Client::recv` does not
+    return when the mailbox is drained: it then syncs missing history,
+    asks who-is, re-wraps, refreshes records and flushes the outbox, each
+    of which may dial a peer with a 10 second connect timeout. The wake
+    notifies only after all of that, which is the likely reason three
+    messages took 5.6 s where an empty drain took 0.2 s. One unreachable
+    peer would push a wake past its 15 second budget, and a wake cut off
+    there has stored the messages and notified for none. The wake needs
+    the drain and the notification first, and the healing after, outside
+    the budget.
+  - Not yet measured: a phone in Doze (screen off, unplugged, an hour or
+    more), mobile data, and a release build. Left to S5, where wakes fire
+    on their own.
+  - Found on the way: nothing in the app gives iroh an Android JNI
+    context, with or without the wake. iroh documents that it then falls
+    back to public DNS servers, and that a `panic = "abort"` build (the
+    release profile) aborts on the first lookup instead. Release builds
+    evidently run, so this is unexplained and worth a check in S4.
 - **S4 · FCM wake in the app.** Firebase config, the token file, the
   wake URL in `register`, the wake service calling the drain, and
   notifications posted from the result. The "who notifies, with what
