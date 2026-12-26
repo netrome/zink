@@ -8,7 +8,7 @@
 //! Builds for native and for wasm32. Nothing here names a runtime, a
 //! window, or a filesystem.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
 use data_encoding::BASE64;
@@ -19,7 +19,8 @@ use zink_app_dto::{
     RelayRow, SiblingOffer, StrangerInfo, SubjectAsk, UnknownMember, WhoIsCandidate, WhoIsReport,
 };
 use zink_client::{
-    Client, Error, PresenceEvent, RecordMatch, RecordUpdate, RelaySource, ResolvedName, hex,
+    Client, Error, Names, PersonEntry, PersonId, PresenceEvent, RecordMatch, RecordUpdate,
+    RelaySource, ResolvedName, hex,
 };
 use zink_protocol::{
     BlobDraft, BlobHash, BlobKind, ContactRecord, MessageId, PublicKey, RelayEntry, WakeUrl,
@@ -211,7 +212,8 @@ impl<E: Edge> Commands<E> {
             // the picker render the lens, never the per-device entries.
             contacts: {
                 let mut rows = Vec::new();
-                for person in client.persons().await? {
+                let names = client.names().await?;
+                for person in names.persons() {
                     let keys: Vec<PublicKey> = person.keys().into_iter().collect();
                     let first = person
                         .members
@@ -228,6 +230,7 @@ impl<E: Edge> Commands<E> {
                     rows.push(ContactRow {
                         id: person.id.to_string(),
                         petname: person.label.clone(),
+                        hint: names.hint(person),
                         self_name: person
                             .members
                             .iter()
@@ -279,18 +282,19 @@ impl<E: Edge> Commands<E> {
         Ok(self.client().await?.set_presence_enabled(enabled).await?)
     }
 
-    /// Vouch for a contact (D4c): share your petname for them with anyone who
+    /// Vouch for a contact entry, by its device key (D4c): share your name
+    /// for them with anyone who
     /// asks you about them. Explicit — nothing vouches on add.
-    pub async fn vouch(&self, petname: String) -> Result<(), String> {
+    pub async fn vouch(&self, key: String) -> Result<(), String> {
         let client = self.client().await?;
-        client.vouch(&petname).await?;
+        client.vouch(parse_key(&key)?).await?;
         Ok(())
     }
 
     /// Withdraw a vouch: it stops being served; fresh answers replace it away.
-    pub async fn unvouch(&self, petname: String) -> Result<(), String> {
+    pub async fn unvouch(&self, key: String) -> Result<(), String> {
         let client = self.client().await?;
-        client.unvouch(&petname).await?;
+        client.unvouch(parse_key(&key)?).await?;
         Ok(())
     }
 
@@ -405,26 +409,35 @@ impl<E: Edge> Commands<E> {
         qr_payload(&client.my_record().await?)
     }
 
-    /// Add a contact from a scanned or pasted `ZINK:` payload.
+    /// Add a contact from a scanned or pasted `ZINK:` payload, as someone
+    /// new or — with `device_of`, a person id — as another device of
+    /// someone already here. Returns the person it became.
     pub async fn add_contact(
         &self,
         payload: String,
         petname: Option<String>,
-    ) -> Result<String, String> {
+        device_of: Option<String>,
+    ) -> Result<PersonRef, String> {
         let record = ContactRecord::from_qr_string(&payload).map_err(|e| format!("record: {e}"))?;
         let client = self.client().await?;
-        Ok(client
-            .add_contact(&record, petname.filter(|name| !name.trim().is_empty()))
-            .await?)
+        let owner = owner(&client, device_of).await?;
+        client.add_contact(&record, given(petname)).await?;
+        placed(&client, &record, owner).await
     }
 
     /// Triage a scanned/pasted payload before storing (R1): the UI routes on
-    /// `updates` — `Some(petname)` opens the update-confirm card, `None` flows
-    /// to the plain add. An ambiguous record (spans two contacts) errors here
+    /// `updates` — `Some(name)` opens the update-confirm card, `None` flows
+    /// to the plain add, by way of a question when `same_name` finds the name
+    /// taken. `petname` is the name the user typed for them, if any. An ambiguous record (spans two contacts) errors here
     /// with the same message storing it would produce.
-    pub async fn preview_contact(&self, payload: String) -> Result<AddPreview, String> {
+    pub async fn preview_contact(
+        &self,
+        payload: String,
+        petname: Option<String>,
+    ) -> Result<AddPreview, String> {
         let record = ContactRecord::from_qr_string(&payload).map_err(|e| format!("record: {e}"))?;
         let client = self.client().await?;
+        let names = client.names().await?;
         match client.preview_contact(&record).await? {
             RecordMatch::New { suggested_petname } => {
                 // A device with no home relay is offered the new person's
@@ -435,17 +448,26 @@ impl<E: Edge> Commands<E> {
                 } else {
                     vec![]
                 };
+                let name = given(petname).or(suggested_petname);
                 Ok(AddPreview {
                     updates: None,
                     changes: vec![],
-                    name: suggested_petname,
+                    same_name: same_name(&names, name.as_deref()),
+                    name,
                     adoptable_relays,
                 })
             }
             RecordMatch::Update(update) => Ok(AddPreview {
                 name: update.new_name.clone(),
                 changes: change_lines(&update),
-                updates: Some(update.petname),
+                updates: Some(
+                    record
+                        .keys
+                        .iter()
+                        .find_map(|key| names.of(key))
+                        .unwrap_or(update.petname),
+                ),
+                same_name: vec![],
                 adoptable_relays: vec![],
             }),
             RecordMatch::Ambiguous { petnames } => Err(format!(
@@ -489,14 +511,16 @@ impl<E: Edge> Commands<E> {
     pub async fn update_contact(&self, payload: String) -> Result<String, String> {
         let record = ContactRecord::from_qr_string(&payload).map_err(|e| format!("record: {e}"))?;
         let client = self.client().await?;
-        Ok(client.update_contact(&record).await?)
+        client.update_contact(&record).await?;
+        Ok(placed(&client, &record, None).await?.label)
     }
 
-    /// Rename a contact — set my petname for them (my lens, U4). Local only;
-    /// sharing that name with friends is the separate, explicit `vouch`.
-    pub async fn rename_contact(&self, current: String, new: String) -> Result<(), String> {
+    /// Rename a contact entry, by its device key — set my petname for that
+    /// device (my lens, U4). Local only; sharing a name with friends is the
+    /// separate, explicit `vouch`.
+    pub async fn rename_contact(&self, key: String, new: String) -> Result<(), String> {
         let client = self.client().await?;
-        client.rename(&current, &new).await?;
+        client.rename(parse_key(&key)?, &new).await?;
         Ok(())
     }
 
@@ -582,13 +606,8 @@ impl<E: Edge> Commands<E> {
         if client.own_keys().await.contains(&subject) {
             return Err("this key is you — it lives in the Me view".into());
         }
-        if let Some(person) = client.persons().await?.into_iter().find(|person| {
-            person
-                .members
-                .iter()
-                .any(|(_, record)| record.keys.contains(&subject))
-        }) {
-            return person_page_dto(&client, person).await;
+        if let Some(person) = client.names().await?.person(&subject) {
+            return person_page_dto(&client, person.clone()).await;
         }
         stranger_page_dto(&client, subject).await
     }
@@ -607,7 +626,7 @@ impl<E: Edge> Commands<E> {
     }
 
     /// The per-friend lens ask (S3): `who_is_among` scoped to exactly one
-    /// friend, about each of the person's keys. The friend learns you asked —
+    /// friend (by key), about each of the person's keys. The friend learns you asked —
     /// the UI copy says so plainly; nobody else is dialed.
     pub async fn ask_friend(
         &self,
@@ -615,13 +634,10 @@ impl<E: Edge> Commands<E> {
         friend: String,
     ) -> Result<WhoIsReport, String> {
         let client = self.client().await?;
-        let responder = client
-            .contacts()
-            .await?
-            .into_iter()
-            .find(|(petname, _)| *petname == friend)
-            .and_then(|(_, record)| record.keys.first().copied())
-            .ok_or_else(|| format!("no contact named {friend:?}"))?;
+        let responder = parse_key(&friend)?;
+        if client.names().await?.person(&responder).is_none() {
+            return Err("only a contact can be asked".into());
+        }
         let (mut answers, mut asked, mut unreachable) = (0, 0, 0);
         for key in keys {
             let subject = PublicKey(hex::parse32(&key)?);
@@ -640,7 +656,14 @@ impl<E: Edge> Commands<E> {
         })
     }
 
-    /// Rename a person — the addressing label, my lens (S2). Local only.
+    /// Delete a person from this device: their entries and what I made of
+    /// them. Chats stay; it blocks nobody and publishes nothing.
+    pub async fn delete_person(&self, id: String) -> Result<(), String> {
+        let client = self.client().await?;
+        Ok(client.delete_person(id.parse()?).await?)
+    }
+
+    /// Rename a person — my lens (S2). Local only.
     pub async fn rename_person(&self, id: String, new: String) -> Result<(), String> {
         let client = self.client().await?;
         Ok(client.rename_person(id.parse()?, &new).await?)
@@ -655,23 +678,19 @@ impl<E: Edge> Commands<E> {
         Ok(())
     }
 
-    /// Split a member device back out to its own person (S2) — the undo of a
-    /// merge. Returns the split-off person's label.
+    /// Split a member device, by its key, back out to its own person (S2) —
+    /// the undo of a merge. Returns the split-off person's label.
     pub async fn split_person(&self, member: String) -> Result<String, String> {
         let client = self.client().await?;
-        Ok(client.split_person(&member).await?.label)
+        Ok(client.split_person(parse_key(&member)?).await?.label)
     }
 
     /// Set (or clear, with an empty list) the manual relay override for a
-    /// contact (R5) — the person page's escape hatch when their record is
+    /// contact entry, by its device key (R5) — the person page's escape hatch when their record is
     /// stale and a rescan isn't at hand.
-    pub async fn set_relay_override(
-        &self,
-        petname: String,
-        relays: Vec<String>,
-    ) -> Result<(), String> {
+    pub async fn set_relay_override(&self, key: String, relays: Vec<String>) -> Result<(), String> {
         let client = self.client().await?;
-        Ok(client.set_relay_override(&petname, &relays).await?)
+        Ok(client.set_relay_override(parse_key(&key)?, &relays).await?)
     }
 
     /// The conversation list, rendered from the stored DAG (not from a recv).
@@ -702,7 +721,7 @@ impl<E: Edge> Commands<E> {
     }
 
     /// The members panel (project 6 S2): every current member labelled, the
-    /// header label re-derived, and the contact petnames among the members —
+    /// header label re-derived, and the ids of the people among the members —
     /// what the add-picker excludes. Membership is heads-based (groups.md §2);
     /// unknown keys label as short hex (the wild-key panel owns their flow).
     pub async fn conversation_members(
@@ -730,14 +749,12 @@ impl<E: Edge> Commands<E> {
                 key: Some(key_dto(&key)),
             },
         ));
-        // Person labels (S2/S3): the add-picker rows are persons, so the
-        // exclusion list must speak the same names.
-        let petnames = client
+        let persons = client
             .persons()
             .await?
             .into_iter()
             .filter(|person| person.keys().iter().any(|key| membership.contains(key)))
-            .map(|person| person.label)
+            .map(|person| person.id.to_string())
             .collect();
         // Label precedence (S6): my local name outranks the participant
         // default, here exactly as in the rows — one rule, or headers and
@@ -754,7 +771,7 @@ impl<E: Edge> Commands<E> {
                 .unwrap_or_else(|| conversation_label(&others)),
             local_name,
             members,
-            petnames,
+            persons,
         })
     }
 
@@ -795,28 +812,24 @@ impl<E: Edge> Commands<E> {
         Ok(rows)
     }
 
-    /// The stored conversations whose people-set is exactly the given contacts —
+    /// The stored conversations whose people-set is exactly the given person ids —
     /// the draft view's discovery list ("you already have N with these people").
     /// People, not keys: the own cluster counts as "me", a contact matches
     /// through any key of their cluster, and a conversation holding a key that
     /// is neither is not a match. Newest-first, like `conversations`.
     pub async fn conversations_with(&self, to: Vec<String>) -> Result<Vec<Conversation>, String> {
         let client = self.client().await?;
-        let picked: std::collections::BTreeSet<String> = to.into_iter().collect();
+        let picked = parse_persons(&to)?;
         if picked.is_empty() {
             return Ok(vec![]);
         }
         let own = client.own_keys().await;
         let mut allowed = own.clone();
         let mut clusters = Vec::new();
-        for (petname, record) in client.contacts().await? {
-            if picked.contains(&petname) {
-                allowed.extend(record.keys.iter().copied());
-                clusters.push(record.keys.clone());
-            }
-        }
-        if clusters.len() != picked.len() {
-            return Ok(vec![]); // a name that resolves to no contact matches nothing
+        for id in picked {
+            let keys = client.person_by_id(id).await?.keys();
+            allowed.extend(keys.iter().copied());
+            clusters.push(keys);
         }
         let mut rows = Vec::new();
         for summary in client.conversations().await? {
@@ -847,7 +860,7 @@ impl<E: Edge> Commands<E> {
         // API stays an explicit `mark_conversation_read`. Best-effort: a
         // failed marker never blocks the render.
         let _ = client.mark_conversation_read(conversation).await;
-        let contacts = client.contacts().await?;
+        let names = client.names().await?;
         let me = client.public_key();
         // Own sibling devices (D3c): label by their self-claimed name, and
         // never flag them as unknown senders — they are this person.
@@ -880,32 +893,26 @@ impl<E: Edge> Commands<E> {
                 } else if let Some(name) = device_name(&message.sender) {
                     format!("me ({name})")
                 } else {
-                    label(&contacts, &message.sender)
+                    label(&names, &message.sender)
                 },
                 unknown_sender: (message.sender != me
                     && device_name(&message.sender).is_none()
-                    && !contacts
-                        .iter()
-                        .any(|(_, record)| record.keys.contains(&message.sender)))
+                    && names.person(&message.sender).is_none())
                 .then(|| key_dto(&message.sender)),
                 sender_key: key_dto(&message.sender),
                 joined: message
                     .joined
                     .iter()
-                    .map(|key| label(&contacts, key))
+                    .map(|key| label(&names, key))
                     .collect(),
-                left: message
-                    .left
-                    .iter()
-                    .map(|key| label(&contacts, key))
-                    .collect(),
-                // De7, positive-only: labelled off the already-loaded contacts
+                left: message.left.iter().map(|key| label(&names, key)).collect(),
+                // De7, positive-only: labelled off the already-loaded names
                 // and devices rather than `participant_labels`, which re-reads
                 // both stores per call — this runs inside a per-message map.
                 confirmed: message
                     .confirmed
                     .iter()
-                    .map(|key| device_name(key).unwrap_or_else(|| label(&contacts, key)))
+                    .map(|key| device_name(key).unwrap_or_else(|| label(&names, key)))
                     .collect(),
                 mine: message.sender == me,
                 text: message
@@ -958,7 +965,7 @@ impl<E: Edge> Commands<E> {
 
     /// Send text — into an existing conversation (reply: participants resolve
     /// back to contact records, unreachable keys skipped best-effort), or to a
-    /// contact by petname (threads via the participant-set index). Returns the
+    /// person by id. `add` holds person ids too. Returns the
     /// conversation id to show.
     pub async fn send_message(
         &self,
@@ -989,10 +996,10 @@ impl<E: Edge> Commands<E> {
                 // --add grows the recipient set (groups.md §2): the signed
                 // recipients list is the membership announcement.
                 let mut contacts = resolved.contacts;
-                // A person label adds the whole cluster, one Contact per member
-                // device (S2/S3); an entry petname adds that device alone.
-                for name in &adding {
-                    contacts.extend(client.resolve_person(name).await?);
+                // A person adds the whole cluster, one Contact per member
+                // device (S2/S3).
+                for id in parse_persons(&adding)? {
+                    contacts.extend(client.resolve_person(id).await?);
                 }
                 // Unroutable members stay recipients (groups.md §2 — membership
                 // is not deliverability); only an all-unroutable set is an error.
@@ -1003,12 +1010,12 @@ impl<E: Edge> Commands<E> {
                     .stage_send_in(conversation, &contacts, text.into_bytes(), blobs)
                     .await?
             }
-            (None, Some(names)) if !names.is_empty() => {
-                // Person labels: "message Alice", never "message Alice's phone"
+            (None, Some(people)) if !people.is_empty() => {
+                // Persons: "message Alice", never "message Alice's phone"
                 // — every member device rides its own entry's relays (S2/S3).
                 let mut contacts: Vec<zink_client::Contact> = Vec::new();
-                for name in &names {
-                    contacts.extend(client.resolve_person(name).await?);
+                for id in parse_persons(&people)? {
+                    contacts.extend(client.resolve_person(id).await?);
                 }
                 // The app's "new chat" is always a fresh genesis (project 6 §7):
                 // conversations are genesis-identified, several per participant
@@ -1173,9 +1180,11 @@ impl<E: Edge> Commands<E> {
     pub async fn lens_offers(&self) -> Result<Vec<SiblingOffer>, String> {
         let client = self.client().await?;
         let mut rows = Vec::new();
+        let names = client.names().await?;
         for offer in client.lens_offers().await? {
             rows.push(SiblingOffer {
                 subject: key_dto(&offer.subject),
+                same_name: same_name(&names, Some(&offer.petname)),
                 petname: offer.petname,
                 from: client
                     .participant_labels(&[offer.author])
@@ -1188,12 +1197,18 @@ impl<E: Edge> Commands<E> {
     }
 
     /// The explicit accept (lens-sync.md §6) — the ordinary add, the only
-    /// write the contact store takes from this path. Returns the petname.
-    pub async fn accept_offer(&self, subject: String) -> Result<String, String> {
+    /// write the contact store takes from this path. `device_of` and the
+    /// answer are `add_contact`'s.
+    pub async fn accept_offer(
+        &self,
+        subject: String,
+        device_of: Option<String>,
+    ) -> Result<PersonRef, String> {
         let client = self.client().await?;
-        Ok(client
-            .accept_offer(&PublicKey(hex::parse32(&subject)?))
-            .await?)
+        let subject = parse_key(&subject)?;
+        let owner = owner(&client, device_of).await?;
+        client.accept_offer(&subject).await?;
+        placed_key(&client, subject, owner).await
     }
 
     /// Decline an offer — dropped, never a stance.
@@ -1340,19 +1355,19 @@ impl<E: Edge> Commands<E> {
             online(),
             set_foreground(foreground),
             set_presence(enabled),
-            vouch(petname),
-            unvouch(petname),
+            vouch(key),
+            unvouch(key),
             repudiate_key(key),
             unrecognize_device(key),
             inspect_record(payload),
             recognize_device(payload),
             introduce_devices(conversation),
             set_profile(name, relays, device_label),
-            add_contact(payload, petname),
-            preview_contact(payload),
+            add_contact(payload, petname, device_of),
+            preview_contact(payload, petname),
             request_mailboxes(payload),
             update_contact(payload),
-            rename_contact(current, new),
+            rename_contact(key, new),
             set_local_avatar(key, image),
             clear_local_avatar(key),
             share_avatar(key),
@@ -1362,10 +1377,11 @@ impl<E: Edge> Commands<E> {
             key_page(key),
             page_refresh(keys),
             ask_friend(keys, friend),
+            delete_person(id),
             rename_person(id, new),
             merge_persons(into, from),
             split_person(member),
-            set_relay_override(petname, relays),
+            set_relay_override(key, relays),
             conversations(),
             conversation_members(conversation),
             name_conversation(conversation, name),
@@ -1381,7 +1397,7 @@ impl<E: Edge> Commands<E> {
             who_is(subject),
             ask_subject(subject),
             lens_offers(),
-            accept_offer(subject),
+            accept_offer(subject, device_of),
             decline_offer(subject),
             refresh(),
         )
@@ -1414,7 +1430,7 @@ async fn notify_arrivals(
     if edge.watching() {
         return;
     }
-    let contacts = client.contacts().await.unwrap_or_default();
+    let names = client.names().await.unwrap_or_default();
     // Own devices don't notify (De8 sweep): send-to-self (D3c) deposits every
     // message to your other devices, so typing on the laptop used to buzz the
     // phone — labelled as raw hex, since `label` doesn't read the devices
@@ -1455,7 +1471,7 @@ async fn notify_arrivals(
         };
         // Title precedence (S6): a locally named conversation names the
         // notification too — still local data only, nothing from a push.
-        let sender = label(&contacts, &message.envelope.core.sender);
+        let sender = label(&names, &message.envelope.core.sender);
         let conversation = message
             .envelope
             .core
@@ -1570,15 +1586,12 @@ async fn person_page_dto(
                 .unwrap_or_else(|| "another device".to_string()),
         });
     }
-    let merge_candidates = client
+    let names = client.names().await?;
+    let merge_candidates = names
         .persons()
-        .await?
-        .into_iter()
+        .iter()
         .filter(|other| other.id != person.id)
-        .map(|other| PersonRef {
-            id: other.id.to_string(),
-            label: other.label,
-        })
+        .map(|other| person_ref(&names, other))
         .collect();
     Ok(PersonPage {
         label: person.label.clone(),
@@ -1597,7 +1610,7 @@ async fn person_page_dto(
             None => false,
         },
         devices,
-        friends: friends.into_values().collect(),
+        friends: friend_rows(friends),
         conflicts,
     })
 }
@@ -1673,7 +1686,7 @@ async fn stranger_page_dto(client: &Client, subject: PublicKey) -> Result<Person
             vouched: false,
             can_split: false,
         }],
-        friends: friends.into_values().collect(),
+        friends: friend_rows(friends),
         conflicts: vec![], // labels are person acts; a stranger has none
     })
 }
@@ -1692,7 +1705,7 @@ async fn device_card(
         .first()
         .copied()
         .ok_or("stored record has no keys")?;
-    let status = client.relay_status(petname).await?;
+    let status = client.relay_status(key).await?;
     Ok(DeviceCard {
         petname: petname.to_string(),
         device_label: record.self_device_label().map(str::to_string),
@@ -1728,22 +1741,21 @@ async fn evidence_lines(client: &Client, key: PublicKey) -> Result<Vec<String>, 
         .collect())
 }
 
-/// Fold one subject's friend views into the page's per-friend lens rows.
+/// Fold one subject's friend views into the page's per-friend lens rows —
+/// one per responding device: two friends of one name stay two rows.
 async fn merge_friend_views(
     client: &Client,
     subject: PublicKey,
-    into: &mut BTreeMap<String, FriendLens>,
+    into: &mut BTreeMap<PublicKey, FriendLens>,
 ) -> Result<(), String> {
     for view in client.friend_views(subject).await? {
-        let lens = into
-            .entry(view.petname.clone())
-            .or_insert_with(|| FriendLens {
-                petname: view.petname.clone(),
-                key: key_dto(&view.responder),
-                vouched_name: None,
-                avatar_of: None,
-                held: Vec::new(),
-            });
+        let lens = into.entry(view.responder).or_insert_with(|| FriendLens {
+            petname: view.petname.clone(),
+            key: key_dto(&view.responder),
+            vouched_name: None,
+            avatar_of: None,
+            held: Vec::new(),
+        });
         if lens.vouched_name.is_none() {
             lens.vouched_name = view.vouched_name.clone();
         }
@@ -1765,6 +1777,13 @@ async fn merge_friend_views(
         ));
     }
     Ok(())
+}
+
+/// The folded rows in display order.
+fn friend_rows(friends: BTreeMap<PublicKey, FriendLens>) -> Vec<FriendLens> {
+    let mut rows: Vec<FriendLens> = friends.into_values().collect();
+    rows.sort_by(|a, b| a.petname.cmp(&b.petname));
+    rows
 }
 
 /// Render-ready provenance for a relay resolution (R5).
@@ -1992,12 +2011,76 @@ fn parse_id(id_hex: &str) -> Result<MessageId, String> {
 }
 
 /// Petname if the key belongs to a stored contact, else short hex.
-fn label(contacts: &[(String, ContactRecord)], key: &PublicKey) -> String {
-    contacts
-        .iter()
-        .find(|(_, record)| record.keys.contains(key))
-        .map(|(petname, _)| petname.clone())
+fn label(names: &Names, key: &PublicKey) -> String {
+    names
+        .of(key)
         .unwrap_or_else(|| hex::encode(&key.0)[..8].to_string())
+}
+
+fn parse_key(key: &str) -> Result<PublicKey, String> {
+    Ok(PublicKey(hex::parse32(key)?))
+}
+
+fn parse_persons(ids: &[String]) -> Result<BTreeSet<PersonId>, String> {
+    ids.iter().map(|id| Ok(id.parse()?)).collect()
+}
+
+/// A name the user typed; blank counts as none.
+fn given(name: Option<String>) -> Option<String> {
+    name.map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+}
+
+fn person_ref(names: &Names, person: &PersonEntry) -> PersonRef {
+    PersonRef {
+        id: person.id.to_string(),
+        label: names.display(person),
+    }
+}
+
+/// The people already going by `name`.
+fn same_name(names: &Names, name: Option<&str>) -> Vec<PersonRef> {
+    name.into_iter()
+        .flat_map(|name| names.named(name))
+        .map(|person| person_ref(names, person))
+        .collect()
+}
+
+/// The person an add is to become a device of, checked before anything is
+/// stored.
+async fn owner(client: &Client, device_of: Option<String>) -> Result<Option<PersonId>, String> {
+    match device_of {
+        Some(id) => Ok(Some(client.person_by_id(id.parse()?).await?.id)),
+        None => Ok(None),
+    }
+}
+
+/// Where a just-stored record landed, after making it a device of `owner`.
+async fn placed(
+    client: &Client,
+    record: &ContactRecord,
+    owner: Option<PersonId>,
+) -> Result<PersonRef, String> {
+    let key = record.keys.first().ok_or("record has no keys")?;
+    placed_key(client, *key, owner).await
+}
+
+async fn placed_key(
+    client: &Client,
+    key: PublicKey,
+    owner: Option<PersonId>,
+) -> Result<PersonRef, String> {
+    let gone = || "the contact is no longer stored".to_string();
+    let mut names = client.names().await?;
+    let added = names.person(&key).ok_or_else(gone)?.id;
+    if let Some(owner) = owner.filter(|owner| *owner != added) {
+        client.merge_persons(owner, added).await?;
+        names = client.names().await?;
+    }
+    names
+        .person(&key)
+        .map(|person| person_ref(&names, person))
+        .ok_or_else(gone)
 }
 
 fn qr_payload(record: &ContactRecord) -> Result<QrPayload, String> {
@@ -2013,6 +2096,8 @@ fn qr_payload(record: &ContactRecord) -> Result<QrPayload, String> {
 #[cfg(test)]
 #[allow(non_snake_case)]
 mod tests {
+    use zink_protocol::{Attestation, Claim, SignedAttestation, Versioned};
+
     use super::*;
 
     /// A shell with nothing behind it: events and notifications go nowhere,
@@ -2072,13 +2157,13 @@ mod tests {
         // Given
         let commands = commands("missing-arg");
 
-        // When: `vouch` needs a `petname`
+        // When: `vouch` needs a `key`
         let result = commands.dispatch("vouch", serde_json::json!({})).await;
 
         // Then
         let error = result.expect_err("a missing argument is refused");
         assert!(
-            error.starts_with("invalid args `petname` for command `vouch`"),
+            error.starts_with("invalid args `key` for command `vouch`"),
             "{error}"
         );
     }
@@ -2142,7 +2227,10 @@ mod tests {
         let (payload, relays) = code_naming_two_relays();
 
         // When
-        let preview = commands.preview_contact(payload).await.expect("preview");
+        let preview = commands
+            .preview_contact(payload, None)
+            .await
+            .expect("preview");
 
         // Then
         assert_eq!(
@@ -2157,6 +2245,200 @@ mod tests {
                     label: "https://relay.example".to_string(),
                 },
             ]
+        );
+    }
+
+    /// The code of a device calling itself `name`, reachable nowhere real.
+    fn code(seed: u8, name: &str) -> String {
+        let device = zink_protocol::DeviceKey::from_seed([seed; 32]);
+        let claim = SignedAttestation::new(
+            Attestation {
+                version: Attestation::CURRENT,
+                attester: device.public(),
+                subject: device.public(),
+                claim: Claim::Name(name.to_string()),
+                revision: 0,
+            },
+            &device,
+        );
+        let relay = RelayEntry {
+            mailbox: format!("{}@203.0.113.9:1", hex::encode(&device.public().0)),
+            relay_url: None,
+        };
+        ContactRecord::new(vec![device.public()], vec![claim], vec![relay]).to_qr_string()
+    }
+
+    async fn add(commands: &Commands<TestEdge>, seed: u8, name: &str) -> PersonRef {
+        commands
+            .add_contact(code(seed, name), None, None)
+            .await
+            .expect("add")
+    }
+
+    #[tokio::test]
+    async fn preview_contact__should_name_those_who_already_go_by_the_name() {
+        // Given
+        let commands = commands("same-name");
+        let first = add(&commands, 11, "Mårten").await;
+
+        // When
+        let claimed = commands
+            .preview_contact(code(12, "mårten"), None)
+            .await
+            .expect("preview");
+        let renamed = commands
+            .preview_contact(code(12, "mårten"), Some("Marre".to_string()))
+            .await
+            .expect("preview");
+
+        // Then: a name I give them instead settles it
+        assert_eq!(claimed.same_name, vec![first]);
+        assert!(renamed.same_name.is_empty());
+    }
+
+    #[tokio::test]
+    async fn add_contact__should_keep_a_namesake_apart_and_mark_both() {
+        // Given
+        let commands = commands("namesake");
+        let first = add(&commands, 13, "Mårten").await;
+
+        // When
+        let second = add(&commands, 14, "Mårten").await;
+
+        // Then
+        assert_ne!(first.id, second.id);
+        let contacts = commands.app_state().await.expect("state").contacts;
+        assert_eq!(contacts.len(), 2);
+        assert!(contacts.iter().all(|row| row.hint.is_some()));
+        assert_ne!(contacts[0].hint, contacts[1].hint);
+    }
+
+    #[tokio::test]
+    async fn add_contact__should_make_it_a_device_of_the_person_given() {
+        // Given
+        let commands = commands("device-of");
+        let first = add(&commands, 15, "Mårten").await;
+
+        // When
+        let added = commands
+            .add_contact(code(16, "Mårten"), None, Some(first.id.clone()))
+            .await
+            .expect("add");
+
+        // Then
+        assert_eq!(added, first);
+        let contacts = commands.app_state().await.expect("state").contacts;
+        assert_eq!(contacts.len(), 1);
+        assert_eq!(contacts[0].members, 2);
+        assert_eq!(contacts[0].hint, None);
+    }
+
+    #[tokio::test]
+    async fn send_message__should_reach_only_the_namesake_picked() {
+        // Given
+        let commands = commands("pick-namesake");
+        let first = add(&commands, 17, "Mårten").await;
+        let second = add(&commands, 18, "Mårten").await;
+
+        // When
+        commands
+            .send_message(
+                None,
+                Some(vec![second.id.clone()]),
+                None,
+                "hi".to_string(),
+                None,
+            )
+            .await
+            .expect("send");
+
+        // Then
+        let with = async |id: String| {
+            commands
+                .conversations_with(vec![id])
+                .await
+                .expect("conversations")
+                .len()
+        };
+        assert_eq!(with(first.id).await, 0);
+        assert_eq!(with(second.id).await, 1);
+    }
+
+    #[tokio::test]
+    async fn rename_person__should_reach_the_chat_and_the_discovery_list() {
+        // Given
+        let commands = commands("rename-reaches");
+        let person = add(&commands, 19, "Mårten").await;
+        let conversation = commands
+            .send_message(
+                None,
+                Some(vec![person.id.clone()]),
+                None,
+                "hi".to_string(),
+                None,
+            )
+            .await
+            .expect("send");
+
+        // When
+        commands
+            .rename_person(person.id.clone(), "Marre".to_string())
+            .await
+            .expect("rename");
+
+        // Then
+        let found = commands
+            .conversations_with(vec![person.id])
+            .await
+            .expect("conversations");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, conversation);
+        assert_eq!(found[0].label, "Marre");
+        let names = commands
+            .client()
+            .await
+            .expect("client")
+            .names()
+            .await
+            .expect("names");
+        let key = zink_protocol::DeviceKey::from_seed([19; 32]).public();
+        assert_eq!(label(&names, &key), "Marre");
+    }
+
+    #[tokio::test]
+    async fn delete_person__should_leave_the_chat_under_a_short_key() {
+        // Given
+        let commands = commands("delete");
+        let person = add(&commands, 20, "Mårten").await;
+        commands
+            .send_message(
+                None,
+                Some(vec![person.id.clone()]),
+                None,
+                "hi".to_string(),
+                None,
+            )
+            .await
+            .expect("send");
+
+        // When
+        commands.delete_person(person.id).await.expect("delete");
+
+        // Then
+        assert!(
+            commands
+                .app_state()
+                .await
+                .expect("state")
+                .contacts
+                .is_empty()
+        );
+        let inbox = commands.conversations().await.expect("inbox");
+        assert_eq!(inbox.conversations.len(), 1);
+        let key = zink_protocol::DeviceKey::from_seed([20; 32]).public();
+        assert_eq!(
+            inbox.conversations[0].label,
+            hex::encode(&key.0)[..8].to_string()
         );
     }
 }

@@ -157,8 +157,8 @@ For a sibling's `LabelPerson`:
   The conflict renders with provenance — "your phone calls them X" —
   and a *use theirs* button. Nothing arbitrates; taking theirs is just
   a rename (which emits, so the resolution travels too). Any rename of
-  that person clears the surfaced conflict. A label that would collide
-  with an existing name is surfaced the same way, never forced.
+  that person clears the surfaced conflict. A label someone else already
+  has is adopted like any other: names are not unique (multi-device.md §7).
 
 "Manual edits always win" falls out of the ancestry rule: an op that
 didn't see my edit can't replace it.
@@ -208,5 +208,7 @@ Nothing is deleted — the channel stays stored, inspectable history.
   deferred with the audit-trail viewer.
 - A hostile op frame in a normal chat occupies an unread count it never
   renders for — cosmetic, accepted.
+- Deleting a person does not travel (multi-device.md §7): siblings keep
+  theirs.
 - Merge / split / petname ops are deferred until wanted; the vocabulary
   has room (appended variants, §3).

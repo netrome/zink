@@ -5,7 +5,7 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 use zink_app_dto::{AppState, ConversationMembers, Key, Message, OutgoingImage, UnknownMember};
 
-use crate::picker::PeoplePicker;
+use crate::picker::{PeoplePicker, picked};
 use crate::{avatar_data_url, image, invoke};
 
 /// Fetch one blob of a stored message as a display-ready data URL.
@@ -124,10 +124,10 @@ pub(crate) fn ChatView(
     let picks = RwSignal::new(BTreeSet::<String>::new());
     let contacts =
         Signal::derive(move || state.get().map(|state| state.contacts).unwrap_or_default());
-    let member_names = Signal::derive(move || {
+    let member_persons = Signal::derive(move || {
         members
             .get()
-            .map(|members| members.petnames)
+            .map(|members| members.persons)
             .unwrap_or_default()
     });
     let load_members = move || {
@@ -303,8 +303,8 @@ pub(crate) fn ChatView(
         if add_inflight.get_untracked() {
             return;
         }
-        let names: Vec<String> = picks.get_untracked().into_iter().collect();
-        if names.is_empty() {
+        let people = picks.with_untracked(|picks| picked(&contacts.get_untracked(), picks));
+        if people.is_empty() {
             return;
         }
         add_inflight.set(true);
@@ -316,10 +316,14 @@ pub(crate) fn ChatView(
                 add: Option<Vec<String>>,
                 text: &'a str,
             }
-            let listed = names.join(", ");
+            let (ids, labels): (Vec<String>, Vec<String>) = people
+                .into_iter()
+                .map(|person| (person.id, person.label))
+                .unzip();
+            let listed = labels.join(", ");
             let args = Args {
                 conversation: Some(&id),
-                add: Some(names),
+                add: Some(ids),
                 text: "",
             };
             let result = invoke::invoke::<String>("send_message", &args).await;
@@ -486,7 +490,7 @@ pub(crate) fn ChatView(
                                             <PeoplePicker
                                                 contacts=contacts
                                                 selected=picks
-                                                exclude=member_names
+                                                exclude=member_persons
                                             />
                                             <div class="picks">
                                                 <button
@@ -696,10 +700,9 @@ pub(crate) fn ChatView(
                                 ""
                             };
                             // The stuck cue's tap target (R3), resolved
-                            // from membership (S4): every non-own member
-                            // row sharing one label means one person —
-                            // labels are collision-unique — and their page
-                            // holds the repair actions. A mixed group
+                            // from membership (S4): rows are one per person,
+                            // so a single non-own row is one person, and
+                            // their page holds the repair actions. A mixed group
                             // stays plain text; so does a locally-named
                             // chat, which the old label-match broke on.
                             let stuck_key = (message.stuck && !message.undelivered).then(|| {
@@ -708,9 +711,10 @@ pub(crate) fn ChatView(
                                         let mut rows =
                                             panel.members.iter().filter(|row| row.key.is_some());
                                         let first = rows.next()?;
-                                        rows.all(|row| row.label == first.label)
-                                            .then(|| first.key.clone())
-                                            .flatten()
+                                        match rows.next() {
+                                            None => first.key.clone(),
+                                            Some(_) => None,
+                                        }
                                     })
                                 })
                             });

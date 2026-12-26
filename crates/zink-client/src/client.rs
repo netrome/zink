@@ -42,7 +42,7 @@ pub use history::{
     ConversationSummary, HistoryMessage, Inbox, LastMessage, MAX_MESSAGE_REQUESTS, triage,
 };
 pub use outbox::{FlushReport, OUTBOX_GIVE_UP_MS};
-pub use persons::{PersonEntry, PersonId};
+pub use persons::{Names, PersonEntry, PersonId};
 pub use profile::AvatarReceipt;
 pub use recv::{Received, RecvReport, RelayFailure};
 pub use send::{ReplyContacts, SendReceipt, StagedSend};
@@ -589,7 +589,7 @@ mod tests {
             vec![mailbox_spec(&relay_new)]
         );
         assert!(matches!(
-            b.relay_status("Anna").await.expect("status").source,
+            b.relay_status(a.public_key()).await.expect("status").source,
             RelaySource::SubjectServed { .. }
         ));
         assert!(

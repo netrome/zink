@@ -21,6 +21,7 @@ use crate::ports::transport::{Peer, Transport};
 use crate::state::LearnedRecord;
 
 use super::Client;
+use super::persons::not_an_entry;
 
 /// A resolved recipient: the person's device keys and the relays hosting
 /// their mailboxes.
@@ -161,7 +162,8 @@ fn overlapping<'a>(
 
 /// `resolve_name`'s verdict (who-is-this.md §6).
 pub enum ResolvedName {
-    /// The key belongs to a contact — the manual label always wins.
+    /// The key belongs to a contact — my label for them always wins, as
+    /// [`Names`](super::Names) displays it.
     Petname(String),
     /// Not a contact; what the learned store supports, best first
     /// (highest revision; a genuine tie keeps both, surfaced honestly).
@@ -289,12 +291,9 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             })?;
         let contacts = self.state.contacts().await?;
         match overlapping(&contacts, record).as_slice() {
-            // A brand-new person; the name must stay unique across BOTH
-            // namespaces — person labels and entry petnames — so
-            // send-by-name stays unambiguous (S2: the collision rule lives
-            // at the person layer).
+            // A brand-new person, whatever others are called: names are
+            // not unique, and edges ask when one is taken (`Names::named`).
             [] => {
-                self.ensure_label_free(&petname, None).await?;
                 self.state.save_contact(&petname, record).await?;
                 // The eager invariant (S2): the add IS the person-creating
                 // act — the row lands with the entry, label = petname.
@@ -383,34 +382,16 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         }
     }
 
-    /// Rename a contact — set *my* petname for them (my lens, U4). Purely
-    /// local: the petname is a key-stemmed sibling file, so this rewrites it
-    /// in place; nothing is published (sharing a name with friends is the
-    /// explicit `vouch`). Rejects an empty name or a collision with another
-    /// contact, so send-by-name stays unambiguous.
-    pub async fn rename(&self, current: &str, new: &str) -> Result<(), Error> {
+    /// Rename a contact entry, by its device key — set *my* petname for
+    /// that device (my lens, U4). Purely local: the petname is a
+    /// key-stemmed sibling file, so this rewrites it in place; nothing is
+    /// published (sharing a name with friends is the explicit `vouch`).
+    pub async fn rename(&self, entry: PublicKey, new: &str) -> Result<(), Error> {
         let new = new.trim();
         if new.is_empty() {
             return Err(Error::InvalidInput("petname cannot be empty".into()));
         }
-        if new == current {
-            return Ok(());
-        }
-        let contacts = self.state.contacts().await?;
-        let record = contacts
-            .iter()
-            .find(|(name, _)| name == current)
-            .map(|(_, record)| record.clone())
-            .ok_or_else(|| Error::NotAContact(format!("no contact named {current:?}")))?;
-        // Unique across both namespaces, exempting the entry's own person:
-        // shadowing our own person's label is unambiguous (the person layer
-        // resolves first), anyone else's is a collision.
-        let own_person = self
-            .persons()
-            .await?
-            .into_iter()
-            .find(|person| person.members.iter().any(|(name, _)| name == current));
-        self.ensure_label_free(new, own_person.as_ref()).await?;
+        let record = self.entry(&entry).await?;
         self.state.save_contact(new, &record).await
     }
 
@@ -467,23 +448,21 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// Vouch for a contact (D4a, web-of-trust.md §2): sign "I call this
     /// key <name>" and serve it as an endorsement with every `WhoIs`
     /// answer about them from now on. The published name is the **person
-    /// label** — the person-level name my lens addresses by — not the
+    /// label** — the person-level name my lens shows — not the
     /// entry petname underneath it (project 7 close-out: the S3
     /// follow-up). **Explicit** — it broadcasts a name that stays private
     /// by default (SPEC §3.2); nothing vouches on add. A re-vouch (after
-    /// a rename, say) supersedes at the next revision. Returns the
-    /// vouched key.
-    pub async fn vouch(&self, petname: &str) -> Result<PublicKey, Error> {
-        let subject = self.contact_key(petname).await?;
+    /// a rename, say) supersedes at the next revision. `subject` is the
+    /// contact entry's device key.
+    pub async fn vouch(&self, subject: PublicKey) -> Result<(), Error> {
+        self.entry(&subject).await?;
+        // Every entry belongs to a person (the S2 eager invariant).
         let label = self
-            .persons()
+            .names()
             .await?
-            .into_iter()
-            .find(|person| person.keys().contains(&subject))
-            .map(|person| person.label)
-            // Every entry belongs to a person (the S2 eager invariant);
-            // the fallback only covers a mid-heal store.
-            .unwrap_or_else(|| petname.to_string());
+            .person(&subject)
+            .map(|person| person.label.clone())
+            .ok_or_else(|| not_an_entry(&subject))?;
         let revision = self
             .state
             .vouch_for(&subject)
@@ -500,15 +479,14 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             },
             &self.device,
         );
-        self.state.save_vouch(&subject, &vouch).await?;
-        Ok(subject)
+        self.state.save_vouch(&subject, &vouch).await
     }
 
     /// Withdraw a vouch: it stops being served, and observers'
     /// per-responder learned entries replace it away on their next
     /// freshness pull. The *active* disavowal (`Negative`) is D4b.
-    pub async fn unvouch(&self, petname: &str) -> Result<(), Error> {
-        let subject = self.contact_key(petname).await?;
+    pub async fn unvouch(&self, subject: PublicKey) -> Result<(), Error> {
+        self.entry(&subject).await?;
         self.state.remove_vouch(&subject).await;
         Ok(())
     }
@@ -663,15 +641,37 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         self.state.vouch_for(subject).await.is_some()
     }
 
-    /// A contact entry's identity key (its record's first key).
-    async fn contact_key(&self, petname: &str) -> Result<PublicKey, Error> {
+    /// The record of the contact entry a device key identifies — the
+    /// record's own (first) key, never one it merely lists.
+    async fn entry(&self, key: &PublicKey) -> Result<ContactRecord, Error> {
         self.state
             .contacts()
             .await?
             .into_iter()
-            .find(|(name, _)| name == petname)
-            .and_then(|(_, record)| record.keys.first().copied())
-            .ok_or_else(|| Error::NotAContact(format!("no contact named {petname:?}")))
+            .map(|(_, record)| record)
+            .find(|record| record.keys.first() == Some(key))
+            .ok_or_else(|| not_an_entry(key))
+    }
+
+    /// Resolve a typed petname to its contact entry — the human boundary
+    /// of the per-device layer, as `person_by_label` is of the person
+    /// layer: a petname several entries carry is an error listing their
+    /// keys.
+    pub async fn entry_by_petname(&self, petname: &str) -> Result<ContactRecord, Error> {
+        let mut matching = self.state.contacts().await?;
+        matching.retain(|(name, _)| name == petname);
+        match matching.len() {
+            0 => Err(Error::NotAContact(format!("no contact named {petname:?}"))),
+            1 => Ok(matching.remove(0).1),
+            _ => Err(Error::AmbiguousName {
+                name: petname.to_string(),
+                choices: matching
+                    .iter()
+                    .filter_map(|(_, record)| record.keys.first())
+                    .map(|key| hex::encode(&key.0))
+                    .collect(),
+            }),
+        }
     }
 
     /// This device's key cluster as its own client sees it: self plus the
@@ -712,17 +712,16 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             .map(|(_, record)| record)
     }
 
+    /// One contact entry, by its device key, as the Contact to send to.
+    pub async fn resolve_entry(&self, entry: PublicKey) -> Result<Contact, Error> {
+        let record = self.entry(&entry).await?;
+        Ok(self.contact_from(&record).await)
+    }
+
     /// Petname → the Contact to send to. Keys come from the user-added
     /// record alone; relays resolve at read time (D1b, who-is-this.md §7).
     pub async fn resolve_contact(&self, petname: &str) -> Result<Contact, Error> {
-        let record = self
-            .state
-            .contacts()
-            .await?
-            .into_iter()
-            .find(|(name, _)| name == petname)
-            .map(|(_, record)| record)
-            .ok_or_else(|| Error::NotAContact(format!("no contact named {petname:?}")))?;
+        let record = self.entry_by_petname(petname).await?;
         Ok(self.contact_from(&record).await)
     }
 
@@ -822,18 +821,15 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// (`update_contact` / a confirmed rescan) clears it — the fresh scan
     /// supersedes the patch. Specs validate before anything persists; the
     /// scanned `ZINK-RELAY:` form is accepted.
-    pub async fn set_relay_override(&self, petname: &str, specs: &[String]) -> Result<(), Error> {
-        let contacts = self.state.contacts().await?;
-        let (_, record) = contacts
-            .iter()
-            .find(|(name, _)| name == petname)
-            .ok_or_else(|| Error::NotAContact(petname.to_string()))?;
-        let key = record
-            .keys
-            .first()
-            .ok_or_else(|| Error::InvalidRecord("stored record has no keys".into()))?;
+    /// `entry` is the contact entry's device key.
+    pub async fn set_relay_override(
+        &self,
+        entry: PublicKey,
+        specs: &[String],
+    ) -> Result<(), Error> {
+        self.entry(&entry).await?;
         if specs.is_empty() {
-            self.state.clear_relay_override(key).await;
+            self.state.clear_relay_override(&entry).await;
             return Ok(());
         }
         let entries: Vec<RelayEntry> = specs
@@ -845,25 +841,17 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             // rule).
             crate::adapters::iroh::parse_dial(&entry.mailbox)?;
         }
-        self.state.save_relay_override(key, &entries).await
+        self.state.save_relay_override(&entry, &entries).await
     }
 
     /// The person-view relay panel (R5): the relays a send to this contact
     /// would use right now, the provenance class they came from, and what
-    /// the outbox still owes each of them.
-    pub async fn relay_status(&self, petname: &str) -> Result<RelayStatus, Error> {
-        let contacts = self.state.contacts().await?;
-        let (_, record) = contacts
-            .iter()
-            .find(|(name, _)| name == petname)
-            .ok_or_else(|| Error::NotAContact(petname.to_string()))?;
-        let key = record
-            .keys
-            .first()
-            .copied()
-            .ok_or_else(|| Error::InvalidRecord("stored record has no keys".into()))?;
+    /// the outbox still owes each of them. `entry` is the contact entry's
+    /// device key.
+    pub async fn relay_status(&self, entry: PublicKey) -> Result<RelayStatus, Error> {
+        let record = self.entry(&entry).await?;
         let resolution = self
-            .resolve_relays(key, Some(record))
+            .resolve_relays(entry, Some(&record))
             .await
             .ok_or_else(|| Error::InvalidRecord("no relays resolve for this contact".into()))?;
         let mut owed: BTreeMap<String, (usize, u64)> = BTreeMap::new();
@@ -918,14 +906,8 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// along: which contacts hold a record claiming each name, and whether
     /// the subject itself served one.
     pub async fn resolve_name(&self, key: PublicKey) -> Result<ResolvedName, Error> {
-        if let Some((petname, _)) = self
-            .state
-            .contacts()
-            .await?
-            .iter()
-            .find(|(_, record)| record.keys.contains(&key))
-        {
-            return Ok(ResolvedName::Petname(petname.clone()));
+        if let Some(label) = self.names().await?.of(&key) {
+            return Ok(ResolvedName::Petname(label));
         }
         let names: Vec<LearnedName> = self
             .learned_candidates(key)
@@ -948,12 +930,10 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         &self,
         subject: PublicKey,
     ) -> Result<Vec<(LearnedName, ContactRecord)>, Error> {
-        let contacts = self.state.contacts().await?;
+        let known = self.names().await?;
         let petname_of = |responder: PublicKey| {
-            contacts
-                .iter()
-                .find(|(_, record)| record.keys.contains(&responder))
-                .map(|(petname, _)| petname.clone())
+            known
+                .of(&responder)
                 // A learned entry can outlive its responder's contact
                 // status; fall back to an honest key prefix.
                 .unwrap_or_else(|| hex::encode(&responder.0[..4]))
@@ -1064,19 +1044,27 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// popup says *who* claims, and why nothing here auto-adopts: every
     /// tier only ever produces an offer, accepted via `add_contact`.
     pub async fn device_evidence(&self, subject: PublicKey) -> Result<Vec<DeviceEvidence>, Error> {
-        let contacts = self.state.contacts().await?;
+        let known = self.names().await?;
         // Links AND negatives now travel as endorsements too, so the pool
         // is everything held (D4b) — `link_tier` applies the voiding rule.
         let attestations = self.held_attestations(subject).await?;
-        let mut evidence: Vec<DeviceEvidence> = contacts
-            .iter()
+        // A device of a multi-device person is named by its own petname —
+        // the other device vouching is the point; anyone else as the
+        // person.
+        let entries = known.persons().iter().flat_map(|person| {
+            person
+                .members
+                .iter()
+                .map(|(petname, record)| match person.members.len() {
+                    1 => (known.display(person), record),
+                    _ => (petname.clone(), record),
+                })
+        });
+        let mut evidence: Vec<DeviceEvidence> = entries
             .filter_map(|(petname, record)| {
                 match zink_protocol::link_tier(&record.keys, subject, &attestations) {
                     zink_protocol::LinkTier::None => None,
-                    tier => Some(DeviceEvidence {
-                        petname: petname.clone(),
-                        tier,
-                    }),
+                    tier => Some(DeviceEvidence { petname, tier }),
                 }
             })
             .collect();
@@ -1091,12 +1079,10 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// excluded — the subject's own answers are the "what they claim"
     /// layer, not a friend's lens.
     pub async fn friend_views(&self, subject: PublicKey) -> Result<Vec<FriendView>, Error> {
-        let contacts = self.state.contacts().await?;
+        let known = self.names().await?;
         let petname_of = |responder: PublicKey| {
-            contacts
-                .iter()
-                .find(|(_, record)| record.keys.contains(&responder))
-                .map(|(petname, _)| petname.clone())
+            known
+                .of(&responder)
                 .unwrap_or_else(|| hex::encode(&responder.0[..4]))
         };
         Ok(self
@@ -1380,8 +1366,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_contact__should_reject_a_petname_collision_without_key_overlap() {
-        // Given: bob stored; an unrelated record wanting the same petname
+    async fn add_contact__should_store_a_second_contact_of_the_same_name() {
+        // Given
         let wire = Loopback::new();
         let a = loop_client(&wire).await.0;
         let bob = DeviceKey::from_seed([37; 32]);
@@ -1393,19 +1379,64 @@ mod tests {
         .await
         .expect("add bob");
 
-        // When / Then: no shared key = no identity evidence — rejected
-        assert!(matches!(
+        // When
+        a.add_contact(
+            &ContactRecord::new(
+                vec![other.public()],
+                vec![],
+                mailbox_only("oo@203.0.113.2:2"),
+            ),
+            Some("bob".to_string()),
+        )
+        .await
+        .expect("add the other bob");
+
+        // Then: two persons; picking one by petname refuses, naming both
+        assert_eq!(a.persons().await.expect("persons").len(), 2);
+        let Err(Error::AmbiguousName { choices, .. }) = a.resolve_contact("bob").await else {
+            panic!("a petname two contacts carry must not resolve");
+        };
+        assert!(choices.contains(&hex::encode(&bob.public().0)));
+        assert!(choices.contains(&hex::encode(&other.public().0)));
+    }
+
+    #[tokio::test]
+    async fn set_relay_override__should_touch_only_the_keyed_one_of_two_namesakes() {
+        // Given
+        let wire = Loopback::new();
+        let a = loop_client(&wire).await.0;
+        let (one, two) = (
+            DeviceKey::from_seed([39; 32]),
+            DeviceKey::from_seed([40; 32]),
+        );
+        let relay = DeviceKey::from_seed([54; 32]).public();
+        for device in [&one, &two] {
             a.add_contact(
                 &ContactRecord::new(
-                    vec![other.public()],
+                    vec![device.public()],
                     vec![],
-                    mailbox_only("oo@203.0.113.2:2"),
+                    mailbox_only("bb@203.0.113.1:1"),
                 ),
                 Some("bob".to_string()),
             )
-            .await,
-            Err(Error::PetnameCollision(_))
-        ));
+            .await
+            .expect("add");
+        }
+
+        // When
+        a.set_relay_override(two.public(), &[mailbox_spec(&relay)])
+            .await
+            .expect("override");
+
+        // Then
+        assert_eq!(
+            a.relay_status(one.public()).await.expect("status").source,
+            RelaySource::Scanned
+        );
+        assert_eq!(
+            a.relay_status(two.public()).await.expect("status").source,
+            RelaySource::Override
+        );
     }
 
     #[tokio::test]
@@ -1435,25 +1466,30 @@ mod tests {
             .expect("learn subject-served");
 
         // When: a manual override, pasted in the scanned QR form
-        a.set_relay_override("carol", &[format!("ZINK-RELAY:{}", mailbox_spec(&relay_z))])
-            .await
-            .expect("set override");
+        a.set_relay_override(
+            carol.public(),
+            &[format!("ZINK-RELAY:{}", mailbox_spec(&relay_z))],
+        )
+        .await
+        .expect("set override");
 
         // Then: the override beats even the subject's own answer
         let contact = a.resolve_contact("carol").await.expect("resolve");
         assert_eq!(mailboxes(&contact.relays), vec![mailbox_spec(&relay_z)]);
-        let status = a.relay_status("carol").await.expect("status");
+        let status = a.relay_status(carol.public()).await.expect("status");
         assert_eq!(status.source, RelaySource::Override);
 
         // And: clearing it (an empty list) falls back to subject-served
-        a.set_relay_override("carol", &[]).await.expect("clear");
+        a.set_relay_override(carol.public(), &[])
+            .await
+            .expect("clear");
         let contact = a.resolve_contact("carol").await.expect("resolve");
         assert_eq!(
             mailboxes(&contact.relays),
             vec!["yy@203.0.113.2:2".to_string()]
         );
         assert_eq!(
-            a.relay_status("carol").await.expect("status").source,
+            a.relay_status(carol.public()).await.expect("status").source,
             RelaySource::SubjectServed { received_ms: 1 }
         );
     }
@@ -1473,12 +1509,12 @@ mod tests {
 
         // When / Then: a malformed dial is refused before anything persists
         assert!(
-            a.set_relay_override("bob", &["not-a-dial".to_string()])
+            a.set_relay_override(bob.public(), &["not-a-dial".to_string()])
                 .await
                 .is_err()
         );
         assert_eq!(
-            a.relay_status("bob").await.expect("status").source,
+            a.relay_status(bob.public()).await.expect("status").source,
             RelaySource::Scanned,
             "no override took effect"
         );
@@ -1497,7 +1533,7 @@ mod tests {
         )
         .await
         .expect("add");
-        a.set_relay_override("bob", &[mailbox_spec(&relay)])
+        a.set_relay_override(bob.public(), &[mailbox_spec(&relay)])
             .await
             .expect("set override");
 
@@ -1507,7 +1543,7 @@ mod tests {
         a.update_contact(&fresh).await.expect("update");
 
         // Then: the fresh scan supersedes the patch
-        let status = a.relay_status("bob").await.expect("status");
+        let status = a.relay_status(bob.public()).await.expect("status");
         assert_eq!(status.source, RelaySource::Scanned);
         assert_eq!(
             mailboxes(&a.resolve_contact("bob").await.expect("resolve").relays),
@@ -1539,7 +1575,7 @@ mod tests {
             .expect("owe");
 
         // When
-        let status = a.relay_status("bob").await.expect("status");
+        let status = a.relay_status(bob.public()).await.expect("status");
 
         // Then: the stored record is the source, and the debt shows
         assert_eq!(status.source, RelaySource::Scanned);
@@ -2086,12 +2122,12 @@ mod tests {
         // When / Then: the explicit act signs at revision 0; a re-vouch
         // supersedes; withdrawal removes; a non-contact errors
         assert!(!a.vouches(&carol.public()).await);
-        a.vouch("Carrie").await.expect("vouch");
+        a.vouch(carol.public()).await.expect("vouch");
         let first = a.state.vouch_for(&carol.public()).await.expect("stored");
         assert_eq!(first.attestation.revision, 0);
         assert_eq!(first.attestation.claim, Claim::Name("Carrie".to_string()));
         assert_eq!(first.verify(), Ok(()));
-        a.vouch("Carrie").await.expect("re-vouch");
+        a.vouch(carol.public()).await.expect("re-vouch");
         assert_eq!(
             a.state
                 .vouch_for(&carol.public())
@@ -2101,10 +2137,10 @@ mod tests {
                 .revision,
             1
         );
-        a.unvouch("Carrie").await.expect("unvouch");
+        a.unvouch(carol.public()).await.expect("unvouch");
         assert!(!a.vouches(&carol.public()).await);
         assert!(matches!(
-            a.vouch("nobody").await,
+            a.vouch(DeviceKey::from_seed([86; 32]).public()).await,
             Err(Error::NotAContact(_))
         ));
     }
@@ -2129,8 +2165,8 @@ mod tests {
         let person = a.person_by_label("carol-phone").await.expect("person");
         a.rename_person(person.id, "Carol").await.expect("rename");
 
-        // When: vouching by the entry petname (the act's handle)
-        a.vouch("carol-phone").await.expect("vouch");
+        // When
+        a.vouch(carol.public()).await.expect("vouch");
 
         // Then: what travels is the person label — the name my lens
         // addresses by, exactly what the toggle copy promises
@@ -2159,7 +2195,7 @@ mod tests {
         )
         .await
         .expect("add");
-        a.vouch("Carrie").await.expect("vouch");
+        a.vouch(carol.public()).await.expect("vouch");
         let laptop = DeviceKey::from_seed([91; 32]);
         a.recognize_device(&signed_record(
             &laptop,
@@ -2201,7 +2237,7 @@ mod tests {
             zink_protocol::LinkTier::None
         );
         // …and a yet-higher re-vouch restores the contact's name stance
-        a.vouch("Carrie").await.expect("re-vouch");
+        a.vouch(carol.public()).await.expect("re-vouch");
         let restored = a.state.vouch_for(&carol.public()).await.expect("stance");
         assert_eq!(restored.attestation.revision, 2);
         assert!(matches!(restored.attestation.claim, Claim::Name(_)));

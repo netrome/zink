@@ -110,7 +110,7 @@ inclusion from *this* device only.
   my own claim. Observers gather link evidence across the records they
   hold; what they render is theirs.
 - **Contact identity = key overlap** (the parked `keys.first()` fix):
-  `add_contact` and the petname-collision check identify an existing contact
+  `add_contact` identifies an existing contact
   by *any shared key*; a re-scan with reordered or added keys updates that
   contact instead of forking a duplicate. The store stem is re-derived from
   the updated record; the petname is untouched.
@@ -240,17 +240,39 @@ SyncResult::Wraps  { wraps: Vec<(MessageId, KeyWrap)> }
   observer's many-to-many relation, and person entries deliver the
   display-vs-addressing separation this bullet parked. A person is a local
   row — an opaque drawn id over member contact entries; **ids identify,
-  labels display and address**, so acts and pages reference the id and a
-  label resolves exactly once, at the human boundary. The person label
+  labels display**, so acts and pages reference the id and a
+  label resolves exactly once, at the human boundary (a CLI argument). The person label
   addresses the whole cluster (send-by-name reaches every member entry,
   each on its own relays); the entry petname underneath still addresses
-  one device. The collision check spans both namespaces, so send-by-name
-  stays unambiguous — and merging several *people* under one label
+  one device. Merging several *people* under one label
   ("someone from the soccer team") is now one merge act, precluded by
   nothing. Every contact entry belongs to a person from the moment it is
   added (label initialized from the petname; independent facts after).
   Person entries never travel — the lens stays local
   ([7-profile-pages](../projects/7-profile-pages/tracker.md)).
+- **Names are not unique** (project 15). Two people may be called Mårten, so
+  no name is a handle: acts on a person take its id, acts on one device its
+  key. Three rules follow.
+  - *A typed name several fit is refused*, listing the ids or keys to use
+    instead — never first-match-wins, which would send to the wrong person.
+    A person label is tried before an entry petname, so a name freed by
+    renaming its holder reaches whoever has it now.
+  - *Where names read the same, each is shown with its short key* (`Names`
+    in `persons.rs`), in lists, chat headers and sender labels alike. The
+    key is the part an impostor cannot copy; case is ignored in the
+    comparison, look-alike letters are not detected.
+  - *Adding someone under a taken name asks* whether they are someone new or
+    another device of the person who has it. The edge asks; the core stores
+    whatever it is told.
+- **Deleting a person** (project 15) removes their entries and what this
+  device made of them: relay overrides, my photo and its share, my name
+  vouch, pending offers. It is local. Conversations stay, labelled by key,
+  and the keys' learned records stay as evidence. It is neither a block
+  (their messages still arrive, by the groups.md §6 rule for people we don't
+  know) nor a stance: a standing `Negative` survives, because withdrawing a
+  published warning must be its own act. Siblings keep their own entries,
+  since the contact store is never written by network input
+  (lens-sync.md §1).
 
 ## 8. Security notes
 

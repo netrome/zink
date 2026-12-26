@@ -385,21 +385,15 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         &self,
         keys: &[PublicKey],
     ) -> Result<Vec<(PublicKey, String)>, Error> {
-        let persons = self.persons().await?;
+        let names = self.names().await?;
         let devices = self.state.recognized_devices().await;
         let mut rows = Vec::new();
         let mut seen_persons: BTreeSet<PersonId> = BTreeSet::new();
         let mut seen_labels: BTreeSet<String> = BTreeSet::new();
         for &key in keys {
-            let person = persons.iter().find(|person| {
-                person
-                    .members
-                    .iter()
-                    .any(|(_, record)| record.keys.contains(&key))
-            });
-            if let Some(person) = person {
+            if let Some(person) = names.person(&key) {
                 if seen_persons.insert(person.id) {
-                    rows.push((key, person.label.clone()));
+                    rows.push((key, names.display(person)));
                 }
                 continue;
             }

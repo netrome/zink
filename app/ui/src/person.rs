@@ -4,10 +4,12 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use zink_app_dto::{
-    Conversation, DeviceCard, Key, PersonPage, PersonRef, RecordPreview, SubjectAsk, WhoIsReport,
+    AddPreview, Conversation, DeviceCard, Key, PersonPage, PersonRef, RecordPreview, SubjectAsk,
+    WhoIsReport,
 };
 
 use crate::chats::ConversationRow;
+use crate::people::SameName;
 use crate::{avatar_data_url, image, invoke};
 
 /// What the router hands the page (project 7 S3): a contact person by
@@ -60,7 +62,7 @@ pub(crate) fn PersonView(
     reload: impl Fn() + Copy + Send + 'static,
     back: impl Fn() + Copy + Send + 'static,
     open_chat: impl Fn(String, String) + Copy + Send + 'static,
-    start_draft: impl Fn(Vec<String>) + Copy + Send + 'static,
+    start_draft: impl Fn(Vec<PersonRef>) + Copy + Send + 'static,
     ok: impl Fn(&str) + Copy + Send + 'static,
     err: impl Fn(String) + Copy + Send + 'static,
 ) -> impl IntoView {
@@ -76,6 +78,9 @@ pub(crate) fn PersonView(
     let armed = RwSignal::new(None::<String>);
     // The pair-back confirm (multi-device.md §3): decoded preview + the
     // payload it came from; nothing is signed until the explicit accept.
+    // A candidate whose name is taken, awaiting "someone new, or a device
+    // of theirs?" (project 15): the payload, the name, who has it.
+    let same_name = RwSignal::new(None::<(String, String, Vec<PersonRef>)>);
     let pair_preview = RwSignal::new(None::<(RecordPreview, String)>);
 
     // Conversations with this person — keyed by the page's person id, so
@@ -247,22 +252,41 @@ pub(crate) fn PersonView(
         });
     };
 
-    // Vouch per device entry (D4a) — what travels is the person label
-    // (project 7 close-out), and the copy names it so nothing is shared
-    // silently.
-    let toggle_vouch = move |petname: String, vouched: bool| {
-        // The published string: the page's person label, not the entry
-        // petname the act is keyed by.
-        let shared = page
-            .get_untracked()
-            .map(|current| current.label)
-            .unwrap_or_else(|| petname.clone());
+    // Delete the person (project 15) — armed-then-confirmed like the
+    // repudiation, on the same signal: their page goes, so back out of it.
+    let delete = move |id: String| {
         spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
-                petname: &'a str,
+                id: &'a str,
             }
-            let args = Args { petname: &petname };
+            match invoke::invoke::<serde::de::IgnoredAny>("delete_person", &Args { id: &id }).await
+            {
+                Ok(_) => {
+                    reload();
+                    ok("deleted — your chats with them stay");
+                    back();
+                }
+                Err(e) => err(e),
+            }
+        });
+    };
+
+    // Vouch per device entry (D4a) — what travels is the person label
+    // (project 7 close-out), and the copy names it so nothing is shared
+    // silently.
+    let toggle_vouch = move |key: String, vouched: bool| {
+        // The published string: the page's person label.
+        let shared = page
+            .get_untracked()
+            .map(|current| current.label)
+            .unwrap_or_default();
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args<'a> {
+                key: &'a str,
+            }
+            let args = Args { key: &key };
             let command = if vouched { "unvouch" } else { "vouch" };
             match invoke::invoke::<serde::de::IgnoredAny>(command, &args).await {
                 Ok(_) => {
@@ -304,16 +328,16 @@ pub(crate) fn PersonView(
 
     // Manual relay override per device entry (R5) — the escape hatch when
     // that device's record is stale and a rescan isn't at hand.
-    let set_override = move |petname: String, relays: Vec<String>| {
+    let set_override = move |key: String, relays: Vec<String>| {
         let cleared = relays.is_empty();
         spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
-                petname: &'a str,
+                key: &'a str,
                 relays: &'a [String],
             }
             let args = Args {
-                petname: &petname,
+                key: &key,
                 relays: &relays,
             };
             match invoke::invoke::<serde::de::IgnoredAny>("set_relay_override", &args).await {
@@ -476,7 +500,7 @@ pub(crate) fn PersonView(
 
     // The per-friend scoped ask (S3): dials exactly this friend — they
     // learn you asked; nobody else does.
-    let ask_friend = move |friend: String| {
+    let ask_friend = move |friend: Key, name: String| {
         let Some(keys) = page.get_untracked().map(|page| {
             page.devices
                 .iter()
@@ -493,18 +517,18 @@ pub(crate) fn PersonView(
             }
             let args = Args {
                 keys,
-                friend: &friend,
+                friend: friend.as_str(),
             };
             match invoke::invoke::<WhoIsReport>("ask_friend", &args).await {
                 Ok(report) if report.asked == 0 => {
-                    err(format!("{friend} is not reachable right now"))
+                    err(format!("{name} is not reachable right now"))
                 }
                 Ok(report) if report.answers == 0 => {
-                    ok(&format!("asked {friend} — no record served"));
+                    ok(&format!("asked {name} — no record served"));
                     load_page();
                 }
                 Ok(_) => {
-                    ok(&format!("asked {friend} — fresh answer applied"));
+                    ok(&format!("asked {name} — fresh answer applied"));
                     load_page();
                 }
                 Err(e) => err(e),
@@ -580,23 +604,42 @@ pub(crate) fn PersonView(
 
     // Promote a candidate record to a contact (the explicit add). The
     // target stays the key — re-fetching lands on the person variant now.
+    let store_candidate = move |payload: String, device_of: Option<String>| {
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args<'a> {
+                payload: &'a str,
+                device_of: Option<&'a str>,
+            }
+            let args = Args {
+                payload: &payload,
+                device_of: device_of.as_deref(),
+            };
+            match invoke::invoke::<PersonRef>("add_contact", &args).await {
+                Ok(PersonRef { label, .. }) => {
+                    same_name.set(None);
+                    reload();
+                    ok(&format!("added {label}"));
+                    load_page();
+                }
+                Err(e) => err(e),
+            }
+        });
+    };
     let add_candidate = move |payload: String| {
         spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
                 payload: &'a str,
-                petname: Option<&'a str>,
             }
-            let args = Args {
-                payload: &payload,
-                petname: None,
-            };
-            match invoke::invoke::<String>("add_contact", &args).await {
-                Ok(petname) => {
-                    reload();
-                    ok(&format!("added {petname}"));
-                    load_page();
-                }
+            let args = Args { payload: &payload };
+            match invoke::invoke::<AddPreview>("preview_contact", &args).await {
+                Ok(preview) if preview.same_name.is_empty() => store_candidate(payload, None),
+                Ok(preview) => same_name.set(Some((
+                    payload,
+                    preview.name.unwrap_or_default(),
+                    preview.same_name,
+                ))),
                 Err(e) => err(e),
             }
         });
@@ -665,6 +708,7 @@ pub(crate) fn PersonView(
                             .as_ref()
                             .map(|person| person.merge_candidates.clone())
                             .unwrap_or_default();
+                        let person_id = current.person.as_ref().map(|person| person.id.clone());
                         let stranger = current.stranger.clone();
                         view! {
                             // ── header: avatar + label + the person acts ──
@@ -715,6 +759,19 @@ pub(crate) fn PersonView(
                                                 }
                                             })
                                             .collect::<Vec<_>>()}
+                                        {move || {
+                                            same_name
+                                                .get()
+                                                .map(|(payload, name, people)| {
+                                                    let payload = StoredValue::new(payload);
+                                                    let choose = move |device_of: Option<String>| {
+                                                        store_candidate(payload.get_value(), device_of)
+                                                    };
+                                                    view! {
+                                                        <SameName name=name people=people choose=choose />
+                                                    }
+                                                })
+                                        }}
                                         <button
                                             class="secondary"
                                             on:click=move |_| ask_them(them_key.clone())
@@ -945,6 +1002,7 @@ pub(crate) fn PersonView(
                                                 .into_iter()
                                                 .map(|friend| {
                                                     let ask_name = friend.petname.clone();
+                                                    let ask_key = friend.key.clone();
                                                     let friend_key = friend.key.clone();
                                                     view! {
                                                         <div class="row">
@@ -968,7 +1026,7 @@ pub(crate) fn PersonView(
                                                             </span>
                                                             <button
                                                                 class="secondary"
-                                                                on:click=move |_| ask_friend(ask_name.clone())
+                                                                on:click=move |_| ask_friend(ask_key.clone(), ask_name.clone())
                                                             >
                                                                 "ask again"
                                                             </button>
@@ -999,9 +1057,13 @@ pub(crate) fn PersonView(
                                     })
                             }}
                             // ── conversations (contact case) ──
-                            {is_person
-                                .then(|| {
-                                    let draft_label = label.clone();
+                            {person_id
+                                .clone()
+                                .map(|id| {
+                                    let draft_to = PersonRef {
+                                        id,
+                                        label: label.clone(),
+                                    };
                                     view! {
                                         <div class="dim">"conversations with them"</div>
                                         {move || {
@@ -1028,7 +1090,7 @@ pub(crate) fn PersonView(
                                             }
                                         }}
                                         <button on:click=move |_| {
-                                            start_draft(vec![draft_label.clone()])
+                                            start_draft(vec![draft_to.clone()])
                                         }>"start a new conversation"</button>
                                     }
                                 })}
@@ -1082,12 +1144,47 @@ pub(crate) fn PersonView(
                                         </div>
                                     }
                                 })}
+                            // ── delete, last: the page's most final act ──
+                            {person_id
+                                .map(|id| {
+                                    let armed_id = id.clone();
+                                    view! {
+                                        <button
+                                            class="danger"
+                                            on:click=move |_| {
+                                                if armed.get_untracked().as_deref() == Some(&id) {
+                                                    delete(id.clone());
+                                                } else {
+                                                    arm(armed, id.clone());
+                                                }
+                                            }
+                                        >
+                                            {move || {
+                                                if armed.get().as_deref() == Some(&armed_id) {
+                                                    "⚠ confirm — delete them from this device"
+                                                } else {
+                                                    "delete contact"
+                                                }
+                                            }}
+                                        </button>
+                                        <div class="dim">
+                                            "your chats stay, and they can still write to you"
+                                        </div>
+                                    }
+                                })}
                         }
                             .into_any()
                     })
             }}
         </main>
     }
+}
+
+/// Arm a confirm for `what`. Armed-forever is a footgun (S4): an untouched
+/// confirm disarms itself.
+fn arm(armed: RwSignal<Option<String>>, what: String) {
+    armed.set(Some(what));
+    set_timeout(move || armed.set(None), std::time::Duration::from_secs(4));
 }
 
 /// One member device card: my petname layer, their claims, the link
@@ -1110,10 +1207,10 @@ fn device_card_view(
     let key = card.key.0.clone();
     let armed_key = key.clone();
     let repudiate_key = key.clone();
-    let vouch_name = card.petname.clone();
-    let split_name = card.petname.clone();
-    let override_name = card.petname.clone();
-    let clear_name = card.petname.clone();
+    let vouch_key = key.clone();
+    let split_key = key.clone();
+    let override_key = key.clone();
+    let clear_key = key.clone();
     let title = match (&card.device_label, is_person) {
         (Some(label), _) => format!("{} · {label}", card.petname),
         (None, _) => card.petname.clone(),
@@ -1177,7 +1274,7 @@ fn device_card_view(
                                     .map(str::to_string)
                                     .collect();
                                 if !specs.is_empty() {
-                                    set_override(override_name.clone(), specs);
+                                    set_override(override_key.clone(), specs);
                                 }
                             }
                         >
@@ -1186,11 +1283,11 @@ fn device_card_view(
                         {card
                             .relay_override
                             .then(|| {
-                                let clear_name = clear_name.clone();
+                                let clear_key = clear_key.clone();
                                 view! {
                                     <button
                                         class="secondary"
-                                        on:click=move |_| set_override(clear_name.clone(), Vec::new())
+                                        on:click=move |_| set_override(clear_key.clone(), Vec::new())
                                     >
                                         "clear override — use their record"
                                     </button>
@@ -1198,7 +1295,7 @@ fn device_card_view(
                             })}
                         <button on:click={
                             let vouched = card.vouched;
-                            move |_| toggle_vouch(vouch_name.clone(), vouched)
+                            move |_| toggle_vouch(vouch_key.clone(), vouched)
                         }>
                             {if card.vouched {
                                 "stop sharing your name for this device".to_string()
@@ -1214,7 +1311,7 @@ fn device_card_view(
                                 view! {
                                     <button
                                         class="secondary"
-                                        on:click=move |_| do_split(split_name.clone())
+                                        on:click=move |_| do_split(split_key.clone())
                                     >
                                         "not the same person — split this device out"
                                     </button>
@@ -1226,13 +1323,7 @@ fn device_card_view(
                                 if armed.get_untracked().as_deref() == Some(&armed_key) {
                                     repudiate(repudiate_key.clone());
                                 } else {
-                                    armed.set(Some(armed_key.clone()));
-                                    // Armed-forever is a footgun (S4): an
-                                    // untouched confirm disarms itself.
-                                    set_timeout(
-                                        move || armed.set(None),
-                                        std::time::Duration::from_secs(4),
-                                    );
+                                    arm(armed, armed_key.clone());
                                 }
                             }
                         >

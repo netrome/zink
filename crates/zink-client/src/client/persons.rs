@@ -5,16 +5,18 @@
 //! contact entries underneath (multi-device.md §7's display-vs-addressing
 //! separation, cashed in). **Every contact entry belongs to a person** —
 //! the eager invariant: adding a contact creates its person row (label
-//! initialized from the petname; independent facts thereafter), record
+//! initialized from the petname; independent facts thereafter; neither is
+//! unique — acts take a [`PersonId`] or an entry's device key), record
 //! updates re-point the member stem, and `persons()` self-heals an
 //! unclaimed entry on sight (the crash-gap net — normally a no-op).
 
 use std::collections::BTreeSet;
 use std::fmt;
 
-use zink_protocol::{ContactRecord, PublicKey};
+use zink_protocol::{Claim, ContactRecord, PublicKey};
 
 use crate::error::Error;
+use crate::hex;
 use crate::ports::clock::{Clock, WallClock};
 use crate::ports::rng::{Draw, Mint};
 use crate::ports::store::Store;
@@ -105,7 +107,87 @@ impl PersonEntry {
     }
 }
 
+/// Whether two names read as the same one.
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+pub(super) fn not_an_entry(key: &PublicKey) -> Error {
+    Error::NotAContact(format!("no contact entry for key {}", short(key)))
+}
+
+fn short(key: &PublicKey) -> String {
+    hex::encode(&key.0[..4])
+}
+
+/// How to name keys on screen: one snapshot of the persons, so a view
+/// names everyone from the same state. **Display only** — nothing
+/// resolves back from what this returns.
+///
+/// Names are not unique, so where two persons' labels read the same, each
+/// is shown with a part of its key: the one thing an impostor cannot copy.
+#[derive(Default)]
+pub struct Names {
+    persons: Vec<PersonEntry>,
+}
+
+impl Names {
+    pub fn persons(&self) -> &[PersonEntry] {
+        &self.persons
+    }
+
+    /// The person holding a key.
+    pub fn person(&self, key: &PublicKey) -> Option<&PersonEntry> {
+        self.persons
+            .iter()
+            .find(|person| person.members.iter().any(|(_, r)| r.keys.contains(key)))
+    }
+
+    /// The persons a name already belongs to.
+    pub fn named(&self, name: &str) -> impl Iterator<Item = &PersonEntry> {
+        self.persons
+            .iter()
+            .filter(move |person| same_name(&person.label, name))
+    }
+
+    /// What tells this person from the others of the same name: the
+    /// device label its first member claims, if any, and its short key.
+    /// `None` while the name is theirs alone.
+    pub fn hint(&self, person: &PersonEntry) -> Option<String> {
+        if self.named(&person.label).all(|other| other.id == person.id) {
+            return None;
+        }
+        let (_, record) = person.members.first()?;
+        let key = short(record.keys.first()?);
+        Some(match record.self_device_label() {
+            Some(device) => format!("{device} · {key}"),
+            None => key,
+        })
+    }
+
+    /// A person's label, with the hint when it needs one.
+    pub fn display(&self, person: &PersonEntry) -> String {
+        match self.hint(person) {
+            Some(hint) => format!("{} ({hint})", person.label),
+            None => person.label.clone(),
+        }
+    }
+
+    /// `display` of the person holding a key; `None` for a key nobody
+    /// here holds.
+    pub fn of(&self, key: &PublicKey) -> Option<String> {
+        self.person(key).map(|person| self.display(person))
+    }
+}
+
 impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W, N, R, S> {
+    /// A snapshot for naming keys on screen.
+    pub async fn names(&self) -> Result<Names, Error> {
+        Ok(Names {
+            persons: self.persons().await?,
+        })
+    }
+
     /// Every person this client believes in, label-sorted. Self-healing:
     /// persisted members whose contact entry is gone drop out (an emptied
     /// person hides), a stem two rows claim (a crash inside a merge)
@@ -172,20 +254,26 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         Ok(id)
     }
 
-    /// Resolve a name to send-ready recipients: the person layer first (one
-    /// `Contact` per member entry, so every key rides **its own entry's**
-    /// relays — relays bind to the publishing device, SPEC §3.6), falling
-    /// back to the per-device layer (an entry petname addresses that device
-    /// alone — the manual override for "message Alice's phone").
-    pub async fn resolve_person(&self, name: &str) -> Result<Vec<Contact>, Error> {
+    /// A person's send-ready recipients: one `Contact` per member entry, so
+    /// every key rides **its own entry's** relays — relays bind to the
+    /// publishing device, SPEC §3.6.
+    pub async fn resolve_person(&self, id: PersonId) -> Result<Vec<Contact>, Error> {
+        let person = self.person_by_id(id).await?;
+        let mut contacts = Vec::with_capacity(person.members.len());
+        for (_, record) in &person.members {
+            contacts.push(self.contact_from(record).await);
+        }
+        Ok(contacts)
+    }
+
+    /// Resolve a typed name to send-ready recipients (the CLI's
+    /// send-by-name): the person layer first, falling back to the
+    /// per-device layer (an entry petname addresses that device alone —
+    /// the manual override for "message Alice's phone"). A name several
+    /// fit is an error, never a guess.
+    pub async fn resolve_named(&self, name: &str) -> Result<Vec<Contact>, Error> {
         match self.person_by_label(name).await {
-            Ok(person) => {
-                let mut contacts = Vec::with_capacity(person.members.len());
-                for (_, record) in &person.members {
-                    contacts.push(self.contact_from(record).await);
-                }
-                Ok(contacts)
-            }
+            Ok(person) => self.resolve_person(person.id).await,
             Err(Error::NotAContact(_)) => self
                 .resolve_contact(name)
                 .await
@@ -223,76 +311,72 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     }
 
     /// Split a member entry back out to its own person, labeled by its
-    /// petname — the undo of a merge (or of a wrong accept). The source
-    /// person keeps its label and the rest of its members.
-    pub async fn split_person(&self, member_petname: &str) -> Result<PersonEntry, Error> {
+    /// petname — the undo of a merge (or of a wrong accept). `member` is
+    /// the entry's device key. The source person keeps its label and the
+    /// rest of its members.
+    pub async fn split_person(&self, member: PublicKey) -> Result<PersonEntry, Error> {
         let source = self
             .persons()
             .await?
             .into_iter()
-            .find(|person| {
-                person
-                    .members
-                    .iter()
-                    .any(|(petname, _)| petname == member_petname)
-            })
-            .ok_or_else(|| Error::NotAContact(format!("no contact named {member_petname:?}")))?;
+            .find(|person| person.member_stems().contains(&member))
+            .ok_or_else(|| not_an_entry(&member))?;
         if source.members.len() == 1 {
             return Err(Error::InvalidInput(
                 "already its own person — nothing to split".into(),
             ));
         }
-        // The split-off person is labeled by the member's petname, and
-        // labels stay unique across persons so send-by-name stays
-        // unambiguous. The source's own label counts: a merged person is
-        // often labeled by one member's petname (the merge keeps the kept
-        // person's label), and splitting that namesake member out must
-        // refuse rather than mint a twin — rename the person first.
-        if source.label == member_petname
-            || self
-                .persons()
-                .await?
-                .iter()
-                .any(|person| person.id != source.id && person.label == member_petname)
-        {
-            return Err(Error::PetnameCollision(member_petname.to_string()));
-        }
-        let (kept, split): (Vec<_>, Vec<_>) = source
+        let petname = source
             .members
             .iter()
-            .partition(|(petname, _)| petname != member_petname);
+            .find(|(_, record)| record.keys.first() == Some(&member))
+            .map(|(petname, _)| petname.clone())
+            .ok_or_else(|| not_an_entry(&member))?;
+        let mut kept = source.member_stems();
+        kept.retain(|stem| *stem != member);
         // Shrink first, split after: a crash in between leaves the member
         // unclaimed, and the `persons()` self-heal re-mints it as its own
         // singleton — the very outcome this act wanted.
         self.state
-            .save_person(
-                source.id.to_storage(),
-                &source.label,
-                &kept
-                    .iter()
-                    .filter_map(|(_, record)| record.keys.first().copied())
-                    .collect::<Vec<_>>(),
-            )
+            .save_person(source.id.to_storage(), &source.label, &kept)
             .await?;
-        let split_id = PersonId::mint(&self.rng);
-        self.state
-            .save_person(
-                split_id.to_storage(),
-                member_petname,
-                &split
-                    .iter()
-                    .filter_map(|(_, record)| record.keys.first().copied())
-                    .collect::<Vec<_>>(),
-            )
-            .await?;
-        self.person_by_id(split_id).await
+        let split = self.claim_entry(&petname, member).await?;
+        self.person_by_id(split).await
     }
 
-    /// Rename a person — the addressing label, my lens (like a petname,
-    /// scoped to the cluster). Refuses a collision with any other person
-    /// label or contact petname, except its own members' petnames: the
-    /// person layer resolves first, so shadowing our own member stays
-    /// unambiguous.
+    /// Delete a person: every member entry, and what this device made of
+    /// them — relay overrides, my photo and its share, my name vouch,
+    /// pending offers and label conflicts. Local only: nothing is
+    /// published, and sibling devices keep their own entries. Conversations
+    /// stay, and so does what others told us about the keys.
+    ///
+    /// Not a block, and not a stance: their messages still arrive, by the
+    /// rules for people we don't know. A standing `Negative` survives —
+    /// it is a published warning, not part of the contact.
+    pub async fn delete_person(&self, id: PersonId) -> Result<(), Error> {
+        let person = self.person_by_id(id).await?;
+        // Annotations first, the row last: a crash in between leaves a
+        // person that still renders and can be deleted again.
+        for key in &person.keys() {
+            self.clear_local_avatar(*key).await;
+            if let Some(stance) = self.state.vouch_for(key).await
+                && !matches!(stance.attestation.claim, Claim::Negative)
+            {
+                self.state.remove_vouch(key).await;
+            }
+            self.state.remove_offer(key).await;
+        }
+        self.state.remove_conflict(id.to_storage()).await;
+        for stem in &person.member_stems() {
+            self.state.remove_contact(stem).await?;
+        }
+        self.state.remove_person(id.to_storage()).await;
+        Ok(())
+    }
+
+    /// Rename a person — the display label, my lens (like a petname,
+    /// scoped to the cluster). Any non-empty name will do, one someone
+    /// else has included: names are not unique.
     pub async fn rename_person(&self, id: PersonId, new: &str) -> Result<(), Error> {
         let new = new.trim();
         let person = self.person_by_id(id).await?;
@@ -324,7 +408,6 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         if new.is_empty() {
             return Err(Error::InvalidInput("person label cannot be empty".into()));
         }
-        self.ensure_label_free(new, Some(person)).await?;
         self.state
             .save_person(person.id.to_storage(), new, &person.member_stems())
             .await
@@ -343,44 +426,23 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     }
 
     /// Resolve a label to a person — the human boundary (a CLI argument,
-    /// send-by-name), and the only place labels resolve. Labels are unique
-    /// by construction (`ensure_label_free`); a duplicate means a damaged
-    /// store and errors honestly instead of first-match-wins.
+    /// send-by-name), and the only place labels resolve. Labels are not
+    /// unique: one that several persons carry is an error listing their
+    /// ids, never first-match-wins.
     pub async fn person_by_label(&self, label: &str) -> Result<PersonEntry, Error> {
-        let mut matching = self
-            .persons()
-            .await?
-            .into_iter()
-            .filter(|person| person.label == label);
-        let person = matching
-            .next()
-            .ok_or_else(|| Error::NotAContact(format!("no person labeled {label:?}")))?;
-        if matching.next().is_some() {
-            return Err(Error::InvalidInput(format!(
-                "several persons are labeled {label:?} — rename one, or act by id"
-            )));
+        let mut matching = self.persons().await?;
+        matching.retain(|person| person.label == label);
+        match matching.len() {
+            0 => Err(Error::NotAContact(format!("no person labeled {label:?}"))),
+            1 => Ok(matching.remove(0)),
+            _ => Err(Error::AmbiguousName {
+                name: label.to_string(),
+                choices: matching
+                    .iter()
+                    .map(|person| person.id.to_string())
+                    .collect(),
+            }),
         }
-        Ok(person)
-    }
-
-    /// The joint-namespace collision check (S2: the collision rule moves to
-    /// person labels): a name must not already be another person's label or
-    /// a contact petname outside `exempt`'s members.
-    pub(super) async fn ensure_label_free(
-        &self,
-        name: &str,
-        exempt: Option<&PersonEntry>,
-    ) -> Result<(), Error> {
-        let exempt_id = exempt.map(|person| person.id);
-        for person in self.persons().await? {
-            if Some(person.id) == exempt_id {
-                continue;
-            }
-            if person.label == name || person.members.iter().any(|(petname, _)| petname == name) {
-                return Err(Error::PetnameCollision(name.to_string()));
-            }
-        }
-        Ok(())
     }
 }
 
@@ -388,7 +450,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
 #[allow(non_snake_case)]
 mod tests {
     use crate::ports::transport::Loopback;
-    use zink_protocol::{DeviceKey, PublicKey, RelayEntry};
+    use zink_protocol::{Claim, DeviceKey, PublicKey, RelayEntry};
 
     use super::super::Client;
     use super::super::test_kit::{LoopClient, crash_states, loop_client, signed_record};
@@ -534,13 +596,13 @@ mod tests {
         // bind to the publishing device — SPEC §3.6)
         assert_eq!(merged.members.len(), 2);
         assert_eq!(a.persons().await.expect("persons").len(), 1);
-        let contacts = a.resolve_person("Alice").await.expect("resolve");
+        let contacts = a.resolve_named("Alice").await.expect("resolve");
         assert_eq!(contacts.len(), 2);
         assert_eq!(contacts[0].keys, vec![phone.public()]);
         assert_eq!(contacts[1].keys, vec![laptop.public()]);
         assert_ne!(contacts[0].relays, contacts[1].relays);
         // The per-device layer stays addressable underneath
-        let device_only = a.resolve_person("alice-laptop").await.expect("member");
+        let device_only = a.resolve_named("alice-laptop").await.expect("member");
         assert_eq!(device_only.len(), 1);
         assert_eq!(device_only[0].keys, vec![laptop.public()]);
     }
@@ -562,7 +624,7 @@ mod tests {
             .expect("merge");
 
         // When: a send addressed by the person label (staged — local only)
-        let contacts = a.resolve_person("Alice").await.expect("resolve");
+        let contacts = a.resolve_named("Alice").await.expect("resolve");
         let staged = a
             .stage_send(&contacts, b"hi alice".to_vec(), vec![])
             .await
@@ -602,7 +664,7 @@ mod tests {
             .expect("merge");
 
         // When
-        let split = a.split_person("alice-laptop").await.expect("split");
+        let split = a.split_person(device_key(2).public()).await.expect("split");
 
         // Then: two persons again, nothing dangling
         assert_eq!(split.label, "alice-laptop");
@@ -613,7 +675,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn split_person__should_refuse_a_split_that_would_twin_the_source_label() {
+    async fn split_person__should_split_out_a_member_named_like_its_person() {
         // Given: a merged person labeled by one member's petname — the
         // shape merge_persons produces
         let wire = Loopback::new();
@@ -632,13 +694,18 @@ mod tests {
             .expect("merge");
 
         // When: splitting the namesake member out
-        let result = a.split_person("Alice").await;
+        let result = a.split_person(device_key(1).public()).await;
 
-        // Then: refused — labels stay unique, addressing stays unambiguous
-        assert!(matches!(result, Err(Error::PetnameCollision(_))));
+        // Then: two persons called Alice, one device each
+        assert_eq!(result.expect("split").label, "Alice");
         let persons = a.persons().await.expect("persons");
-        assert_eq!(persons.len(), 1);
-        assert_eq!(persons[0].members.len(), 2);
+        assert_eq!(
+            persons
+                .iter()
+                .map(|person| (person.label.as_str(), person.members.len()))
+                .collect::<Vec<_>>(),
+            vec![("Alice", 1), ("Alice", 1)]
+        );
     }
 
     #[tokio::test]
@@ -661,20 +728,196 @@ mod tests {
         a.rename_person(alice, "Alice").await.expect("rename");
 
         // Then: resolution follows the new label at the same id; the old
-        // label now only reaches the member entry (petname layer);
-        // collisions refuse
+        // label now only reaches the member entry (petname layer)
         assert_eq!(id_of(&a, "Alice").await, alice);
-        assert_eq!(a.resolve_person("Alice").await.expect("resolve").len(), 1);
-        assert!(matches!(
-            a.rename_person(alice, "bob").await,
-            Err(Error::PetnameCollision(_))
-        ));
-        // …and a new contact can't take a person label either
-        assert!(matches!(
-            a.add_contact(&signed_record(&device_key(3), "Alice", 0, relay(3)), None)
-                .await,
-            Err(Error::PetnameCollision(_))
-        ));
+        assert_eq!(a.resolve_named("Alice").await.expect("resolve").len(), 1);
+        assert_eq!(
+            a.resolve_named("alice-phone").await.expect("member").len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn add_contact__should_free_a_name_its_holder_was_renamed_from() {
+        // Given: a stale "Mårten", renamed out of the way
+        let wire = Loopback::new();
+        let a = loop_client(&wire).await.0;
+        a.add_contact(&signed_record(&device_key(1), "Mårten", 0, relay(1)), None)
+            .await
+            .expect("add stale");
+        a.rename_person(id_of(&a, "Mårten").await, "Mårten old")
+            .await
+            .expect("rename");
+
+        // When
+        a.add_contact(&signed_record(&device_key(2), "Mårten", 0, relay(2)), None)
+            .await
+            .expect("add new");
+
+        // Then: the name reaches the new device alone
+        let contacts = a.resolve_named("Mårten").await.expect("resolve");
+        assert_eq!(contacts.len(), 1);
+        assert_eq!(contacts[0].keys, vec![device_key(2).public()]);
+    }
+
+    #[tokio::test]
+    async fn resolve_named__should_refuse_a_label_two_persons_carry() {
+        // Given
+        let wire = Loopback::new();
+        let a = loop_client(&wire).await.0;
+        for n in [1, 2] {
+            a.add_contact(&signed_record(&device_key(n), "Alice", 0, relay(n)), None)
+                .await
+                .expect("add");
+        }
+
+        // When
+        let result = a.resolve_named("Alice").await;
+
+        // Then: refused with ids that each resolve
+        let Err(Error::AmbiguousName { choices, .. }) = result else {
+            panic!("a label two persons carry must not resolve");
+        };
+        assert_eq!(choices.len(), 2);
+        for choice in choices {
+            let id = choice.parse().expect("a person id");
+            assert_eq!(a.resolve_person(id).await.expect("resolve").len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn names__should_tell_namesakes_apart_by_key_and_leave_others_plain() {
+        // Given: two that read as the same name, and bob
+        let wire = Loopback::new();
+        let a = loop_client(&wire).await.0;
+        for (n, name) in [(1, "Alice"), (2, "alice"), (3, "bob")] {
+            a.add_contact(&signed_record(&device_key(n), name, 0, relay(n)), None)
+                .await
+                .expect("add");
+        }
+        let keys = [1, 2, 3].map(|n| device_key(n).public());
+        let short = |key: &PublicKey| hex::encode(&key.0[..4]);
+
+        // When
+        let labels = a.participant_labels(&keys).await.expect("labels");
+
+        // Then
+        assert_eq!(
+            labels,
+            vec![
+                format!("Alice ({})", short(&keys[0])),
+                format!("alice ({})", short(&keys[1])),
+                "bob".to_string(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_person__should_remove_every_entry_and_what_i_made_of_them() {
+        // Given: a two-device alice with an override, a photo, a vouch and
+        // an offer; and bob
+        let wire = Loopback::new();
+        let a = loop_client(&wire).await.0;
+        let (phone, laptop) = (device_key(1).public(), device_key(2).public());
+        let phone_record = signed_record(&device_key(1), "Alice", 0, relay(1));
+        a.add_contact(&phone_record, None).await.expect("add");
+        a.add_contact(
+            &signed_record(&device_key(2), "alice-laptop", 0, relay(2)),
+            None,
+        )
+        .await
+        .expect("add");
+        a.add_contact(&signed_record(&device_key(3), "bob", 0, relay(3)), None)
+            .await
+            .expect("add");
+        let alice = id_of(&a, "Alice").await;
+        a.merge_persons(alice, id_of(&a, "alice-laptop").await)
+            .await
+            .expect("merge");
+        a.set_relay_override(phone, &[relay(9)[0].to_spec()])
+            .await
+            .expect("override");
+        a.set_local_avatar(phone, vec![1, 2, 3])
+            .await
+            .expect("photo");
+        a.vouch(laptop).await.expect("vouch");
+        a.state
+            .save_offer(&phone, &device_key(8).public(), "Alice", &phone_record)
+            .await
+            .expect("offer");
+
+        // When
+        a.delete_person(alice).await.expect("delete");
+
+        // Then
+        let left = a.persons().await.expect("persons");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].label, "bob");
+        assert_eq!(a.contacts().await.expect("contacts").len(), 1);
+        assert!(!a.has_local_avatar(&phone).await);
+        assert!(!a.vouches(&laptop).await);
+        assert!(a.state.offers().await.is_empty());
+        // …and nothing of the old entry reaches one added later
+        a.add_contact(&phone_record, None).await.expect("re-add");
+        assert_eq!(
+            a.relay_status(phone).await.expect("status").source,
+            crate::RelaySource::Scanned
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_person__should_keep_a_published_repudiation() {
+        // Given
+        let wire = Loopback::new();
+        let a = loop_client(&wire).await.0;
+        let mallory = device_key(1).public();
+        a.add_contact(&signed_record(&device_key(1), "mallory", 0, relay(1)), None)
+            .await
+            .expect("add");
+        a.repudiate(mallory).await.expect("repudiate");
+
+        // When
+        a.delete_person(id_of(&a, "mallory").await)
+            .await
+            .expect("delete");
+
+        // Then
+        let stance = a.state.vouch_for(&mallory).await.expect("still stands");
+        assert!(matches!(stance.attestation.claim, Claim::Negative));
+        assert_eq!(a.state.issued_negatives().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn delete_person__should_keep_the_conversations() {
+        // Given
+        let wire = Loopback::new();
+        let a = loop_client(&wire).await.0;
+        a.add_contact(&signed_record(&device_key(1), "Alice", 0, relay(1)), None)
+            .await
+            .expect("add");
+        let to = a.resolve_named("Alice").await.expect("resolve");
+        let staged = a
+            .stage_send(&to, b"hi alice".to_vec(), vec![])
+            .await
+            .expect("stage");
+
+        // When
+        a.delete_person(id_of(&a, "Alice").await)
+            .await
+            .expect("delete");
+
+        // Then: still listed (I wrote in it), its member shown by key
+        let conversations = a.conversations().await.expect("conversations");
+        let kept = conversations
+            .iter()
+            .find(|summary| summary.id == staged.conversation)
+            .expect("the conversation stays");
+        assert!(kept.known);
+        let alice = device_key(1).public();
+        assert_eq!(
+            a.participant_labels(&[alice]).await.expect("labels"),
+            vec![hex::encode(&alice.0[..4])]
+        );
     }
 
     #[tokio::test]
@@ -809,7 +1052,7 @@ mod tests {
         let since = a.state.store().writes();
 
         // When
-        a.split_person("alice-laptop").await.expect("split");
+        a.split_person(device_key(2).public()).await.expect("split");
 
         // Then
         for (landed, crashed) in crash_states(&a, since).await {

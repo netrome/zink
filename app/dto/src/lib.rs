@@ -96,15 +96,20 @@ pub struct RecordPreview {
 /// two contacts errors at the command layer instead — it can't be stored.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AddPreview {
-    /// The single overlapping contact's petname — `Some` routes the UI to
+    /// The single overlapping contact's name — `Some` routes the UI to
     /// the update-confirm card; `None` means a new person.
     pub updates: Option<String>,
     /// Render-ready change lines for the card ("name: Anna → Ann",
     /// "+ relay xx@…", "+ 1 device key"). Empty = their record matches
     /// what's stored.
     pub changes: Vec<String>,
-    /// The record's verified self-claimed name — the new-person prefill.
+    /// The name they would be added under: the one given to the preview,
+    /// else the record's verified self-claimed name.
     pub name: Option<String>,
+    /// People who already go by that name. Non-empty: ask whether this is
+    /// someone new or another device of one of them — names are not
+    /// unique, and an impostor would pick a taken one.
+    pub same_name: Vec<PersonRef>,
     /// The relays the record names, offered as this device's own home
     /// relays (project 11 S9) — a new person's record only, and only
     /// while this device has no home relay. Empty otherwise: no offer.
@@ -133,16 +138,18 @@ pub struct MailboxAnswers {
 }
 
 /// One people-list / picker row — a **person** (project 7 S2/S3): the
-/// cluster lens, one row per person, never per device key. `petname` is
-/// the person label — what send-by-name resolves.
+/// cluster lens, one row per person, never per device key.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ContactRow {
     /// The opaque person id — what the page fetch and every act key on.
-    /// Ids identify; labels display and address (a label is a mutable
-    /// lens, so nothing holds a reference by it). Round-trips unread.
+    /// Ids identify; labels display (a label is a mutable lens and not
+    /// unique, so nothing holds a reference by it). Round-trips unread.
     pub id: String,
-    /// The person label (my lens; the addressing name).
+    /// The person label (my lens).
     pub petname: String,
+    /// What tells them from others of the same name (device label, short
+    /// key); `None` while the name is theirs alone.
+    pub hint: Option<String>,
     /// A verified self-claimed name from the cluster, if any — a row's dim
     /// second line when it differs from the label (S5).
     pub self_name: Option<String>,
@@ -204,8 +211,9 @@ pub struct PersonInfo {
     pub merge_candidates: Vec<PersonRef>,
 }
 
-/// A person handle for pickers: the id acts key on, the label humans see.
-#[derive(Serialize, Deserialize, Clone, Debug)]
+/// A person handle: the id acts key on, the label humans see (carrying
+/// its hint when others share the name).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PersonRef {
     pub id: String,
     pub label: String,
@@ -234,6 +242,9 @@ pub struct SiblingOffer {
     /// The offered contact's key — the accept / decline handle.
     pub subject: Key,
     pub petname: String,
+    /// People here who already go by that name — see
+    /// [`AddPreview::same_name`].
+    pub same_name: Vec<PersonRef>,
     /// Which of my devices added them — the provenance line.
     pub from: String,
 }
@@ -269,7 +280,8 @@ pub struct DeviceCard {
     pub device_label: Option<String>,
     /// Their self-claimed person name.
     pub self_name: Option<String>,
-    /// The full key — the fingerprint, shown at trust moments.
+    /// The full key — the fingerprint, shown at trust moments, and the
+    /// handle for the per-device acts (vouch, split, relay override).
     pub key: Key,
     /// Link evidence with direction, render-ready ("mårten-phone says this
     /// is their device", "…mutually confirmed"); empty = clustered by you
@@ -292,9 +304,9 @@ pub struct DeviceCard {
 /// One friend's lens on this person: what they chose to tell you.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FriendLens {
-    /// The friend, by my petname for them — also the `ask_friend` handle.
+    /// The friend, by my name for them.
     pub petname: String,
-    /// The friend's key — the `friend_avatar` fetch handle (S5).
+    /// The friend's key — the `ask_friend` and `friend_avatar` handle.
     pub key: Key,
     /// The name they vouch for this person (their published claim), if any.
     pub vouched_name: Option<String>,
@@ -477,9 +489,9 @@ pub struct ConversationMembers {
     /// Every current member: "you", then one row per person / device /
     /// unknown key. Rows navigate to the person page (S4).
     pub members: Vec<MemberRow>,
-    /// The contact petnames among the members — what the add-picker
+    /// The ids of the people among the members — what the add-picker
     /// excludes.
-    pub petnames: Vec<String>,
+    pub persons: Vec<String>,
 }
 
 /// One members-panel row: the label humans see and the key the row

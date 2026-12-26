@@ -78,7 +78,8 @@ async fn contacts__should_enable_messaging_by_name_after_a_record_exchange() {
     let drained = stdout_of(&cli(&["recv", "--key", &key_a]));
     assert!(drained.contains("hi Alice!"), "got: {drained}");
 
-    // And: a name collision with a different key is rejected
+    // And: a second Bob is added; sending to "Bob" then refuses rather
+    // than guess, and one of the ids it offers works
     let key_c = key_path(&dir, "c.key");
     cli(&["keygen", &key_c]);
     let record_c = stdout_of(&cli(&[
@@ -90,13 +91,19 @@ async fn contacts__should_enable_messaging_by_name_after_a_record_exchange() {
         "--relay",
         &dial,
     ]));
-    let output = cli(&["contact-add", "--key", &key_a, &record_c]);
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("already named"),
-        "got: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    stdout_of(&cli(&["contact-add", "--key", &key_a, &record_c]));
+    let refused = cli(&["send", "--key", &key_a, "--to", "Bob", "which one?"]);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
+    let at = stderr.find("person:").expect("an id to use instead");
+    let id = &stderr[at..at + "person:".len() + 32];
+    let sent = stdout_of(&cli(&["send", "--key", &key_a, "--to", id, "you"]));
+    assert!(sent.contains("via 1 relay(s)"), "got: {sent}");
+
+    // And: deleting that one leaves a single Bob, a name again
+    stdout_of(&cli(&["person-delete", "--key", &key_a, id]));
+    let sent = stdout_of(&cli(&["send", "--key", &key_a, "--to", "Bob", "still you"]));
+    assert!(sent.contains("via 1 relay(s)"), "got: {sent}");
 
     std::fs::remove_dir_all(&dir).expect("clean up temp dir");
 }

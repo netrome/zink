@@ -8,7 +8,8 @@ of the code alice's own page drew) and taking the offer to use her relays —
 one lets him in, one refuses, and she is his first contact. Carol has
 only a link alice sent her: it opens the app on one screen, name and join,
 and then on a chat with alice. Once set up she adds bob from his link, and
-is asked first.
+is asked first. Then a second bob: alice is asked who he is, keeps both apart
+by key, and deletes him again.
 
 Then the app as an installed thing: its service worker holds a copy of it,
 shows its notifications, picks up a new deploy on the launch after it has
@@ -258,6 +259,15 @@ class Browser:
         webdriver("DELETE", f"/session/{self.session}")
 
 
+
+def short_key_of(code):
+    """The device key a `ZINK:` code leads with, as the app abbreviates it:
+    BORSH, so a two-byte version and a four-byte key count come first."""
+    body = code.removeprefix("ZINK:")
+    raw = base64.b32decode(body + "=" * (-len(body) % 8))
+    return raw[6:38].hex()[:8]
+
+
 # Given: alice, set up on two relays, and a camera's view of her code
 alice = Browser("alice")
 alice_on_camera = os.path.join(WORK, "alice.y4m")
@@ -394,6 +404,48 @@ carol.click("add to my people")
 carol.wait_for("added bob")
 print("ok: an invite link asked before adding")
 carol.quit()
+
+# Given: another bob
+namesake = Browser("the other bob")
+namesake_code = namesake.set_up("bob", relays=[RELAY])
+namesake.quit()
+short_key = short_key_of(namesake_code)
+
+# When: alice, who has a bob, adds him
+alice.click("People")
+alice.wait_for("+ add contact")
+alice.click("+ add contact")
+alice.fill("paste their code", namesake_code)
+alice.click("add from pasted text")
+
+# Then: she is asked who he is, and can have both, told apart by key
+alice.wait_for("you already have a bob. is this someone new?")
+if "added bob" in alice.text():
+    alice.fail("added a second bob without asking")
+alice.wait_for("another device of bob")
+alice.click("someone new")
+alice.wait_for(f"added bob ({short_key})")
+alice.wait_for(short_key_of(bob_code))
+print("ok: a second bob, asked about and told apart")
+
+# When: she deletes the new one from his page
+NEW_BOB = f"[...document.querySelectorAll('.row')].find(e => e.innerText.includes('{short_key}'))"
+alice.wait_until(f"return !!{NEW_BOB}", "does not list the second bob")
+alice.js(f"{NEW_BOB}.click()")
+alice.wait_for("delete contact")
+alice.click("delete contact")
+alice.wait_for("confirm — delete them from this device")
+alice.click("⚠ confirm — delete them from this device")
+
+# Then: the first bob is left, plainly bob again
+alice.wait_for("deleted — your chats with them stay")
+alice.wait_for("+ add contact")
+alice.wait_until(
+    "const bobs = [...document.querySelectorAll('.row')].filter(e => e.innerText.includes('bob'));"
+    f"return bobs.length === 1 && !bobs[0].innerText.includes('{short_key_of(bob_code)}')",
+    "did not go back to one plain bob",
+)
+print("ok: a contact deleted from their page")
 
 # Given: the app's service worker, holding a copy of every file in the bundle
 SHELL = "(await caches.keys()).filter(name => name.startsWith('zink-shell-'))"

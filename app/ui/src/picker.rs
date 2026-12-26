@@ -2,22 +2,38 @@ use std::collections::{BTreeSet, HashMap};
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use zink_app_dto::{ContactRow, Key};
+use zink_app_dto::{ContactRow, Key, PersonRef};
 
 use crate::avatar_data_url;
 
 /// How many contacts before the picker grows a filter box.
 const FILTER_AT: usize = 8;
 
+/// The picked people, named for display. A pick whose person has gone
+/// meanwhile drops out.
+pub(crate) fn picked(contacts: &[ContactRow], selected: &BTreeSet<String>) -> Vec<PersonRef> {
+    contacts
+        .iter()
+        .filter(|contact| selected.contains(&contact.id))
+        .map(|contact| PersonRef {
+            id: contact.id.clone(),
+            label: match &contact.hint {
+                Some(hint) => format!("{} ({hint})", contact.petname),
+                None => contact.petname.clone(),
+            },
+        })
+        .collect()
+}
+
 /// The shared people-picker (project 6 S1): the selected set as removable
 /// chips, then one full-width tappable row per contact — avatar + petname,
-/// toggled by tapping anywhere on the row. Selection is by petname (the app
-/// boundary's handle); what the picks *mean* is the caller's policy.
+/// toggled by tapping anywhere on the row. Selection is by person id; what
+/// the picks *mean* is the caller's policy.
 #[component]
 pub(crate) fn PeoplePicker(
     contacts: Signal<Vec<ContactRow>>,
     selected: RwSignal<BTreeSet<String>>,
-    /// Petnames to hide — e.g. people already in the conversation.
+    /// Person ids to hide — e.g. people already in the conversation.
     #[prop(optional, into)]
     exclude: Option<Signal<Vec<String>>>,
 ) -> impl IntoView {
@@ -46,15 +62,15 @@ pub(crate) fn PeoplePicker(
 
     view! {
         {move || {
-            let chips = selected.get();
+            let chips = selected.with(|selected| picked(&contacts.get(), selected));
             (!chips.is_empty())
                 .then(|| {
                     view! {
                         <div class="chips">
                             {chips
                                 .into_iter()
-                                .map(|name| {
-                                    let removed = name.clone();
+                                .map(|person| {
+                                    let PersonRef { id: removed, label } = person;
                                     view! {
                                         <span
                                             class="chip"
@@ -65,7 +81,7 @@ pub(crate) fn PeoplePicker(
                                                     })
                                             }
                                         >
-                                            {name}
+                                            {label}
                                             " ×"
                                         </span>
                                     }
@@ -98,7 +114,7 @@ pub(crate) fn PeoplePicker(
                     .into_any();
             }
             let excluded = exclude.map(|exclude| exclude.get()).unwrap_or_default();
-            list.retain(|contact| !excluded.contains(&contact.petname));
+            list.retain(|contact| !excluded.contains(&contact.id));
             if list.is_empty() {
                 return view! {
                     <div class="dim">"everyone you know is already here"</div>
@@ -112,9 +128,9 @@ pub(crate) fn PeoplePicker(
             });
             list.into_iter()
                 .map(|contact| {
-                    let toggled = contact.petname.clone();
-                    let checked = contact.petname.clone();
-                    let picked = contact.petname.clone();
+                    let toggled = contact.id.clone();
+                    let checked = contact.id.clone();
+                    let picked = contact.id.clone();
                     let avatar_key = contact.key.clone();
                     view! {
                         <div
@@ -142,6 +158,7 @@ pub(crate) fn PeoplePicker(
                                     .map(|url| view! { <img class="avatar" src=url /> })
                             }}
                             <b>{contact.petname}</b>
+                            {contact.hint.map(|hint| view! { <span class="dim">{hint}</span> })}
                             {move || {
                                 selected
                                     .with(|selected| selected.contains(&picked))

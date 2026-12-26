@@ -24,8 +24,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use zink_client::{
-    Client, ClientConfig, Contact, PersonId, Reachable, Received, ResolvedName, SendReceipt, hex,
-    keystore,
+    Client, ClientConfig, Contact, Names, PersonId, Reachable, Received, ResolvedName, SendReceipt,
+    hex, keystore,
 };
 use zink_protocol::{
     BlobDraft, BlobKind, BlobRef, ContactRecord, MessageId, PublicKey, RelayEntry,
@@ -52,6 +52,7 @@ async fn main() -> ExitCode {
         Some("person-merge") => person_merge(&args[1..]).await,
         Some("person-split") => person_split(&args[1..]).await,
         Some("person-rename") => person_rename(&args[1..]).await,
+        Some("person-delete") => person_delete(&args[1..]).await,
         Some("recognize") => recognize(&args[1..]).await,
         Some("devices") => devices(&args[1..]).await,
         Some("rewrap") => rewrap(&args[1..]).await,
@@ -89,20 +90,21 @@ const USAGE: &str = "usage:
   zink-cli contacts --key <file>
   zink-cli persons --key <file>
   zink-cli person-merge --key <file> <into-label|id> <from-label|id>
-  zink-cli person-split --key <file> <member-petname>
+  zink-cli person-split --key <file> <member-petname | pubkey-hex>
   zink-cli person-rename --key <file> <label|id> <new-label>
+  zink-cli person-delete --key <file> <label|id>
   zink-cli recognize --key <file> <ZINK:...>
   zink-cli devices --key <file>
   zink-cli rewrap --key <file>
-  zink-cli vouch --key <file> <petname>
-  zink-cli unvouch --key <file> <petname>
+  zink-cli vouch --key <file> <petname | pubkey-hex>
+  zink-cli unvouch --key <file> <petname | pubkey-hex>
   zink-cli repudiate --key <file> <petname | pubkey-hex>
-  zink-cli send --key <file> --to <petname | pubkey@relay[,relay...]> [--to ...]
+  zink-cli send --key <file> --to <name | pubkey@relay[,relay...]> [--to ...]
                 [--image <file> [--thumb <file>]] <text>
   zink-cli recv --key <file> [--relay <relay> ...] [--blobs-dir <dir>]
   zink-cli conversations --key <file>
   zink-cli history --key <file> [--blobs-dir <dir>] <conversation-id | prefix>
-  zink-cli reply --key <file> [--add <petname> ...] <conversation-id | prefix> <text>
+  zink-cli reply --key <file> [--add <name> ...] <conversation-id | prefix> <text>
   zink-cli listen --key <file> [--relay <relay> ...]
   zink-cli backfill --key <file> <conversation-id | prefix>
                     <peer-addr | petname | pubkey-hex>
@@ -110,6 +112,8 @@ const USAGE: &str = "usage:
   zink-cli set-avatar --key <file> <image-file>
   zink-cli avatar --key <file> [--out <file>] <petname | pubkey-hex>
 (<relay> = <endpoint-id>@<ip:port>[#<relay-url>] as printed by zink-relay;
+ <name> = a person's label or id as printed by `persons`, or one device's
+ petname or key; a name several share is refused, listing what to use instead.
  <peer-addr> = <endpoint-id>@<ip:port> as printed by `listen`. A petname or
  key backfills by key via the relay url in the stored contact record. recv
  and listen default to the home relays set via my-record. Any command that
@@ -298,10 +302,12 @@ async fn person_merge(args: &[String]) -> Result<(), String> {
 async fn person_split(args: &[String]) -> Result<(), String> {
     let (flags, positionals) = parse_flags(args)?;
     let [member] = positionals.as_slice() else {
-        return Err(format!("expected <member-petname>\n{USAGE}"));
+        return Err(format!("expected <member-petname | pubkey-hex>\n{USAGE}"));
     };
     let client = open_client(&flags).await?;
-    let split = client.split_person(member).await?;
+    let split = client
+        .split_person(resolve_peer_key(&client, member).await?)
+        .await?;
     println!("{} is its own person again", split.label);
     client.close().await;
     Ok(())
@@ -320,6 +326,37 @@ async fn person_rename(args: &[String]) -> Result<(), String> {
     println!("renamed {current:?} to {new:?}");
     client.close().await;
     Ok(())
+}
+
+/// Delete a person: all their entries on this device, never the chats.
+async fn person_delete(args: &[String]) -> Result<(), String> {
+    let (flags, positionals) = parse_flags(args)?;
+    let [person] = positionals.as_slice() else {
+        return Err(format!("expected <label|id>\n{USAGE}"));
+    };
+    let client = open_client(&flags).await?;
+    client
+        .delete_person(person_arg(&client, person).await?)
+        .await?;
+    println!("deleted {person:?} — conversations stay, and they can still write to you");
+    client.close().await;
+    Ok(())
+}
+
+/// The recipients a `--to` / `--add` names: a person id, a device key, or
+/// a name (a person label reaches the whole cluster, a petname that one
+/// device — S2).
+async fn recipients_arg(client: &Client, arg: &str) -> Result<Vec<Contact>, String> {
+    if let Ok(id) = arg.parse::<PersonId>() {
+        return Ok(client.resolve_person(id).await?);
+    }
+    match client.resolve_named(arg).await {
+        Err(zink_client::Error::NotAContact(_)) if zink_client::hex::parse32(arg).is_ok() => {
+            let key = zink_protocol::PublicKey(zink_client::hex::parse32(arg)?);
+            Ok(vec![client.resolve_entry(key).await?])
+        }
+        resolved => Ok(resolved?),
+    }
 }
 
 /// The one-way "recognize this device as me" act (D3b, multi-device.md
@@ -350,7 +387,9 @@ async fn vouch(args: &[String]) -> Result<(), String> {
         return Err(format!("exactly one petname expected\n{USAGE}"));
     };
     let client = open_client(&flags).await?;
-    client.vouch(petname).await?;
+    client
+        .vouch(resolve_peer_key(&client, petname).await?)
+        .await?;
     println!("vouching for {petname:?} — served to anyone who asks you about them");
     client.close().await;
     Ok(())
@@ -383,7 +422,9 @@ async fn unvouch(args: &[String]) -> Result<(), String> {
         return Err(format!("exactly one petname expected\n{USAGE}"));
     };
     let client = open_client(&flags).await?;
-    client.unvouch(petname).await?;
+    client
+        .unvouch(resolve_peer_key(&client, petname).await?)
+        .await?;
     println!("no longer vouching for {petname:?}");
     client.close().await;
     Ok(())
@@ -453,13 +494,11 @@ async fn send(args: &[String]) -> Result<(), String> {
     let client = open_client(&flags).await?;
     let mut contacts: Vec<Contact> = Vec::new();
     for spec in values(&flags, "--to") {
-        // '@' means the raw pubkey@relay escape hatch; else a person label
-        // or entry petname (S2: person resolves the whole cluster, one
-        // Contact per member device; a petname addresses that device alone).
+        // '@' means the raw pubkey@relay escape hatch.
         if spec.contains('@') {
             contacts.push(Contact::parse(&spec)?);
         } else {
-            contacts.extend(client.resolve_person(&spec).await?);
+            contacts.extend(recipients_arg(&client, &spec).await?);
         }
     }
     if contacts.is_empty() {
@@ -640,20 +679,20 @@ async fn history(args: &[String]) -> Result<(), String> {
     let blobs_dir = optional(&flags, "--blobs-dir")?;
     let client = open_client(&flags).await?;
     let conversation = resolve_conversation(&client, wanted).await?;
-    let contacts = client.contacts().await?;
+    let names = client.names().await?;
     let me = client.public_key();
     for message in client.history(conversation).await? {
         let from = if message.sender == me {
             "me".to_string()
         } else {
-            label(&contacts, &message.sender)
+            label(&names, &message.sender)
         };
         // Membership deltas (groups.md §2) — derived, rendered inline.
         for key in &message.joined {
-            println!("  [+ {}]", label(&contacts, key));
+            println!("  [+ {}]", label(&names, key));
         }
         for key in &message.left {
-            println!("  [- {}]", label(&contacts, key));
+            println!("  [- {}]", label(&names, key));
         }
         let pending = if message.owed_since_ms.is_some() {
             " [pending]"
@@ -737,11 +776,10 @@ async fn reply(args: &[String]) -> Result<(), String> {
         );
     }
     // --add grows the recipient set (groups.md §2): the signed recipients
-    // list is the membership announcement — no other mechanism exists. A
-    // person label adds the whole cluster; a petname one device (S2).
+    // list is the membership announcement — no other mechanism exists.
     let mut contacts = resolved.contacts;
     for name in values(&flags, "--add") {
-        contacts.extend(client.resolve_person(&name).await?);
+        contacts.extend(recipients_arg(&client, &name).await?);
     }
     if contacts.iter().all(|contact| contact.relays.is_empty()) {
         return Err("no routable participants — add or learn their records first".into());
@@ -787,19 +825,19 @@ async fn backfill(args: &[String]) -> Result<(), String> {
 }
 
 /// A peer named on the command line: a contact petname, or a device-key hex.
-/// (Contact identity is keyed on the record's first key — the C2 convention,
-/// revisited at D3.)
+/// A petname several contacts carry is refused, listing their keys.
 async fn resolve_peer_key(client: &Client, peer: &str) -> Result<zink_protocol::PublicKey, String> {
-    for (petname, record) in client.contacts().await? {
-        if petname == *peer {
-            return record
-                .keys
-                .first()
-                .copied()
-                .ok_or_else(|| "contact record has no keys".to_string());
+    match client.entry_by_petname(peer).await {
+        Ok(record) => record
+            .keys
+            .first()
+            .copied()
+            .ok_or_else(|| "contact record has no keys".to_string()),
+        Err(zink_client::Error::NotAContact(_)) => {
+            Ok(zink_protocol::PublicKey(zink_client::hex::parse32(peer)?))
         }
+        Err(error) => Err(error.into()),
     }
-    Ok(zink_protocol::PublicKey(zink_client::hex::parse32(peer)?))
 }
 
 /// Ask every dialable contact "who is this key?" (D1b, who-is-this.md §5).
@@ -972,7 +1010,7 @@ async fn listen(args: &[String]) -> Result<(), String> {
             "no relays: pass --relay or set home relays via my-record\n{USAGE}"
         ));
     }
-    let contacts = std::sync::Arc::new(client.contacts().await?);
+    let names = std::sync::Arc::new(client.names().await?);
     if let Ok(addr) = client.sync_address() {
         // What a peer dials to backfill history from this device (D0 sync).
         println!("peer sync address: {addr}");
@@ -981,10 +1019,10 @@ async fn listen(args: &[String]) -> Result<(), String> {
     // nudge — the sink is the only way they surface live. The heal pass runs
     // off-thread because the sink fires on the router's task.
     {
-        let (client, contacts) = (client.clone(), contacts.clone());
+        let (client, names) = (client.clone(), names.clone());
         let sink_client = client.clone();
         client.on_direct_delivery(move |messages| {
-            print_arrivals(&contacts, &messages, true);
+            print_arrivals(&names, &messages, true);
             let client = sink_client.clone();
             tokio::spawn(async move { client.after_direct(&messages).await });
         });
@@ -992,12 +1030,10 @@ async fn listen(args: &[String]) -> Result<(), String> {
     println!("listening on {} relay(s)…", relays.len());
     let mut loops = Vec::new();
     for relay in relays {
-        let (client, contacts) = (client.clone(), contacts.clone());
+        let (client, names) = (client.clone(), names.clone());
         loops.push(tokio::spawn(async move {
             client
-                .subscribe(&relay, |messages| {
-                    print_arrivals(&contacts, &messages, false)
-                })
+                .subscribe(&relay, |messages| print_arrivals(&names, &messages, false))
                 .await;
         }));
     }
@@ -1035,10 +1071,10 @@ async fn listen(args: &[String]) -> Result<(), String> {
 
 /// Print a live batch — the mailbox path and the direct path (D5) render the
 /// same, with `(direct)` marking the messages no relay ever saw.
-fn print_arrivals(contacts: &[(String, ContactRecord)], messages: &[Received], direct: bool) {
+fn print_arrivals(names: &Names, messages: &[Received], direct: bool) {
     let how = if direct { " (direct)" } else { "" };
     for message in messages {
-        let from = label(contacts, &message.envelope.core.sender);
+        let from = label(names, &message.envelope.core.sender);
         match &message.body {
             Ok(plaintext) => println!("{from}{how}: {}", String::from_utf8_lossy(plaintext)),
             Err(e) => println!("{from}{how}: <unopenable: {e}>"),
@@ -1070,12 +1106,10 @@ async fn resolve_conversation(client: &Client, prefix: &str) -> Result<MessageId
     }
 }
 
-/// Petname if the key belongs to a stored contact, else short hex.
-fn label(contacts: &[(String, ContactRecord)], key: &PublicKey) -> String {
-    contacts
-        .iter()
-        .find(|(_, record)| record.keys.contains(key))
-        .map(|(petname, _)| petname.clone())
+/// What I call the person holding a key, else short hex.
+fn label(names: &Names, key: &PublicKey) -> String {
+    names
+        .of(key)
         .unwrap_or_else(|| hex::encode(&key.0)[..8].to_string())
 }
 

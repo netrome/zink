@@ -202,6 +202,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             Unreachable,
         }
         let records = self.state.contacts().await?;
+        let names = self.names().await?;
         let me = self.device.public();
         let mut targets = Vec::new();
         for &responder in responders {
@@ -211,8 +212,8 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             let named = records
                 .iter()
                 .find(|(_, record)| record.keys.contains(&responder));
-            let petname = named
-                .map(|(petname, _)| petname.clone())
+            let petname = names
+                .of(&responder)
                 .unwrap_or_else(|| hex::encode(&responder.0)[..8].to_string());
             // A responder that is no contact may be a recognized own
             // device (D3c) — its route lives in the devices store.
@@ -670,7 +671,7 @@ mod tests {
             vec!["fresh@203.0.113.9:9".to_string()]
         );
         assert!(matches!(
-            b.relay_status("anna").await.expect("status").source,
+            b.relay_status(a.public_key()).await.expect("status").source,
             RelaySource::SubjectServed { .. }
         ));
     }
@@ -1281,7 +1282,7 @@ mod tests {
         assert!(outcome.answers[0].endorsements.is_empty());
 
         // When: B vouches (the explicit act) and A re-asks
-        b.vouch("Carrie").await.expect("vouch");
+        b.vouch(carol.public()).await.expect("vouch");
         let outcome = a.who_is(carol.public()).await.expect("who_is");
 
         // Then: the endorsement rides the answer; the ranking shows the
@@ -1304,7 +1305,7 @@ mod tests {
 
         // When: B withdraws and A re-asks — the per-responder entry
         // replaces wholesale, endorsements included
-        b.unvouch("Carrie").await.expect("unvouch");
+        b.unvouch(carol.public()).await.expect("unvouch");
         let _ = a.who_is(carol.public()).await.expect("who_is");
 
         // Then: the withdrawn vouch is gone from the ranking

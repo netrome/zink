@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
-use zink_app_dto::{Conversation, OutgoingImage};
+use zink_app_dto::{Conversation, OutgoingImage, PersonRef};
 
 use crate::chat::Composer;
 use crate::chats::ConversationRow;
@@ -15,15 +15,19 @@ use crate::invoke;
 /// to the real chat.
 #[component]
 pub(crate) fn DraftChatView(
-    to: Vec<String>,
+    to: Vec<PersonRef>,
     open_chat: impl Fn(String, String) + Copy + Send + 'static,
     back: impl Fn() + Copy + Send + 'static,
     ok: impl Fn(&str) + Copy + Send + 'static,
     err: impl Fn(String) + Copy + Send + 'static,
 ) -> impl IntoView {
-    let header = to.join(", ");
+    let header = to
+        .iter()
+        .map(|person| person.label.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     let title = StoredValue::new(header.clone());
-    let to = StoredValue::new(to);
+    let to = StoredValue::new(to.into_iter().map(|person| person.id).collect::<Vec<_>>());
     let draft = RwSignal::new(String::new());
     let attachment = RwSignal::new(None::<(OutgoingImage, String)>);
 

@@ -4,7 +4,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use zink_app_dto::{
-    AddPreview, AppState, Key, MailboxAnswers, QrPayload, RELAY_QR_PREFIX, RelayOffer, SiblingOffer,
+    AddPreview, AppState, Key, MailboxAnswers, PersonRef, QrPayload, RELAY_QR_PREFIX, RelayOffer,
+    SiblingOffer,
 };
 
 use crate::{NoArgs, avatar_data_url, invoke};
@@ -19,19 +20,51 @@ struct PendingUpdate {
     changes: Vec<String>,
 }
 
-/// A new person's code, held for the user's say before it is added. Two
+/// A new person's code, held for the user's say before it is added. Three
 /// things put one here (project 11): this device has no home relay, and
 /// the code names relays that could become ours too (S9); or the code came
 /// by invite link, which any page can make, so opening one adds nobody on
-/// its own (S10).
+/// its own (S10); or someone here already goes by their name (project 15).
 #[derive(Clone)]
 struct PendingAdd {
     payload: String,
-    /// What they call themselves, if the code says.
+    /// The name they would be added under, if known.
     name: Option<String>,
+    /// Who already goes by that name.
+    same_name: Vec<PersonRef>,
     /// Their relays, on offer as ours. Empty: there is only the add to
     /// confirm.
     offers: Vec<RelayOffer>,
+}
+
+/// The question a taken name asks (project 15): someone new, or another
+/// device of someone already here? `choose` gets the person's id, or `None`
+/// for someone new. Names are not unique, and a stranger can call
+/// themselves anything, so the copy says to check.
+#[component]
+pub(crate) fn SameName(
+    name: String,
+    people: Vec<PersonRef>,
+    choose: impl Fn(Option<String>) + Copy + Send + 'static,
+) -> impl IntoView {
+    view! {
+        <div>{format!("you already have a {name}. is this someone new?")}</div>
+        <div class="dim">
+            "anyone can use any name — if they should be the same person, check with them first."
+        </div>
+        <button on:click=move |_| choose(None)>"someone new"</button>
+        {people
+            .into_iter()
+            .map(|person| {
+                let PersonRef { id, label } = person;
+                view! {
+                    <button class="secondary" on:click=move |_| choose(Some(id.clone()))>
+                        {format!("another device of {label}")}
+                    </button>
+                }
+            })
+            .collect::<Vec<_>>()}
+    }
 }
 
 /// The add-contact form's in-progress edits (S4, U8): App-lifetime signals,
@@ -89,7 +122,7 @@ pub(crate) fn PeopleView(
 
     // `but`: what went wrong beside the add (a relay that said no), told
     // together with the add so neither message buries the other.
-    let add = move |payload: String, but: Option<String>| {
+    let add = move |payload: String, device_of: Option<String>, but: Option<String>| {
         let petname = new_name.get_untracked();
         let petname = (!petname.trim().is_empty()).then_some(petname);
         spawn_local(async move {
@@ -97,21 +130,23 @@ pub(crate) fn PeopleView(
             struct Args<'a> {
                 payload: &'a str,
                 petname: Option<&'a str>,
+                device_of: Option<&'a str>,
             }
             let args = Args {
                 payload: &payload,
                 petname: petname.as_deref(),
+                device_of: device_of.as_deref(),
             };
-            match invoke::invoke::<String>("add_contact", &args).await {
-                Ok(petname) => {
+            match invoke::invoke::<PersonRef>("add_contact", &args).await {
+                Ok(PersonRef { label, .. }) => {
                     paste.set(String::new());
                     new_name.set(String::new());
                     adding.set(false);
                     adoption.set(None);
                     reload();
                     match but {
-                        None => ok(&format!("added {petname}")),
-                        Some(but) => err(format!("added {petname}, but {but}")),
+                        None => ok(&format!("added {label}")),
+                        Some(but) => err(format!("added {label}, but {but}")),
                     }
                 }
                 Err(e) => err(e),
@@ -133,8 +168,12 @@ pub(crate) fn PeopleView(
             #[derive(Serialize)]
             struct Args<'a> {
                 payload: &'a str,
+                petname: &'a str,
             }
-            let args = Args { payload: &payload };
+            let args = Args {
+                payload: &payload,
+                petname: &new_name.get_untracked(),
+            };
             match invoke::invoke::<AddPreview>("preview_contact", &args).await {
                 Ok(preview) => match preview.updates {
                     Some(petname) => pending.set(Some(PendingUpdate {
@@ -142,10 +181,16 @@ pub(crate) fn PeopleView(
                         petname,
                         changes: preview.changes,
                     })),
-                    None if preview.adoptable_relays.is_empty() && !confirm => add(payload, None),
+                    None if preview.adoptable_relays.is_empty()
+                        && preview.same_name.is_empty()
+                        && !confirm =>
+                    {
+                        add(payload, None, None)
+                    }
                     None => adoption.set(Some(PendingAdd {
                         payload,
                         name: preview.name,
+                        same_name: preview.same_name,
                         offers: preview.adoptable_relays,
                     })),
                 },
@@ -164,7 +209,7 @@ pub(crate) fn PeopleView(
     // The confirmed adoption: ask their relays for a mailbox, make the ones
     // that say yes our home relays, then add the contact — which happens
     // whatever the relays said.
-    let adopt_and_add = move |_| {
+    let adopt_and_add = move |device_of: Option<String>| {
         let Some(offer) = adoption.get_untracked() else {
             return;
         };
@@ -203,12 +248,12 @@ pub(crate) fn PeopleView(
             asking.set(false);
             problems.dedup();
             let but = (!problems.is_empty()).then(|| problems.join("; "));
-            add(offer.payload, but);
+            add(offer.payload, device_of, but);
         });
     };
-    let add_without_adopting = move |_| {
+    let add_without_adopting = move |device_of: Option<String>| {
         if let Some(offer) = adoption.get_untracked() {
-            add(offer.payload, None);
+            add(offer.payload, device_of, None);
         }
     };
 
@@ -272,20 +317,22 @@ pub(crate) fn PeopleView(
         });
     };
     load_offers();
-    let accept = move |subject: Key| {
+    let accept = move |subject: Key, device_of: Option<String>| {
         spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
                 subject: &'a str,
+                device_of: Option<&'a str>,
             }
             let args = Args {
                 subject: subject.as_str(),
+                device_of: device_of.as_deref(),
             };
-            match invoke::invoke::<String>("accept_offer", &args).await {
-                Ok(petname) => {
+            match invoke::invoke::<PersonRef>("accept_offer", &args).await {
+                Ok(PersonRef { label, .. }) => {
                     reload();
                     load_offers();
-                    ok(&format!("added {petname}"));
+                    ok(&format!("added {label}"));
                 }
                 Err(e) => err(e),
             }
@@ -401,7 +448,53 @@ pub(crate) fn PeopleView(
                         .into_any()
                 } else if let Some(offer) = adoption.get() {
                     // The confirm card for a new person (S9, S10), with the
-                    // offer of their relays when we have none of our own.
+                    // offer of their relays when we have none of our own. A
+                    // taken name is settled first: answering it is the add.
+                    if !offer.same_name.is_empty() {
+                        let name = offer.name.clone().unwrap_or_default();
+                        // With no relay of our own there is still theirs to
+                        // take: ask them along the way.
+                        let adopting = !offer.offers.is_empty();
+                        let use_relay = RwSignal::new(adopting);
+                        let choose = move |device_of: Option<String>| {
+                            if use_relay.get_untracked() {
+                                adopt_and_add(device_of);
+                            } else {
+                                add_without_adopting(device_of);
+                            }
+                        };
+                        return view! {
+                            <h3>{format!("add {name}?")}</h3>
+                            {adopting
+                                .then(|| {
+                                    let relays = offer
+                                        .offers
+                                        .iter()
+                                        .map(|relay| relay.label.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ");
+                                    view! {
+                                        <label>
+                                            <input
+                                                type="checkbox"
+                                                prop:checked=move || use_relay.get()
+                                                on:change=move |ev| {
+                                                    use_relay.set(event_target_checked(&ev))
+                                                }
+                                            />
+                                            {format!(
+                                                "use their relay too ({relays}) — you have none yet",
+                                            )}
+                                        </label>
+                                    }
+                                })}
+                            <SameName name=name people=offer.same_name choose=choose />
+                            <button class="secondary" on:click=move |_| adoption.set(None)>
+                                "cancel"
+                            </button>
+                        }
+                            .into_any();
+                    }
                     let who = offer.name.clone().unwrap_or_else(|| "this person".into());
                     let adopting = !offer.offers.is_empty();
                     let relays = adopting
@@ -421,7 +514,7 @@ pub(crate) fn PeopleView(
                                 <div class="dim">
                                     "whoever runs a relay decides who gets a mailbox there."
                                 </div>
-                                <button on:click=adopt_and_add disabled=move || asking.get()>
+                                <button on:click=move |_| adopt_and_add(None) disabled=move || asking.get()>
                                     {move || {
                                         if asking.get() {
                                             "asking…"
@@ -435,7 +528,7 @@ pub(crate) fn PeopleView(
                     view! {
                         <h3>{format!("add {who}?")}</h3>
                         {relays}
-                        <button class:secondary=adopting on:click=add_without_adopting>
+                        <button class:secondary=adopting on:click=move |_| add_without_adopting(None)>
                             {if adopting { "just add" } else { "add to my people" }}
                         </button>
                         <button class="secondary" on:click=move |_| adoption.set(None)>
@@ -491,6 +584,12 @@ pub(crate) fn PeopleView(
                                                 .map(|offer| {
                                                     let accept_key = offer.subject.clone();
                                                     let decline_key = offer.subject.clone();
+                                                    let taken = !offer.same_name.is_empty();
+                                                    let name = offer.petname.clone();
+                                                    let choose_key = StoredValue::new(offer.subject.clone());
+                                                    let choose = move |device_of: Option<String>| {
+                                                        accept(choose_key.get_value(), device_of)
+                                                    };
                                                     view! {
                                                         <div class="row">
                                                             <span class="dim">
@@ -500,9 +599,24 @@ pub(crate) fn PeopleView(
                                                                     offer.petname,
                                                                 )}
                                                             </span>
-                                                            <button on:click=move |_| accept(
-                                                                accept_key.clone(),
-                                                            )>"add"</button>
+                                                            {if taken {
+                                                                view! {
+                                                                    <SameName
+                                                                        name=name
+                                                                        people=offer.same_name
+                                                                        choose=choose
+                                                                    />
+                                                                }
+                                                                    .into_any()
+                                                            } else {
+                                                                view! {
+                                                                    <button on:click=move |_| accept(
+                                                                        accept_key.clone(),
+                                                                        None,
+                                                                    )>"add"</button>
+                                                                }
+                                                                    .into_any()
+                                                            }}
                                                             <button
                                                                 class="secondary"
                                                                 on:click=move |_| decline(decline_key.clone())
@@ -566,6 +680,9 @@ pub(crate) fn PeopleView(
                                                 }}
                                                 <crate::OnlineDot keys=contact.keys.clone() />
                                                 <b>{contact.petname}</b>
+                                                {contact
+                                                    .hint
+                                                    .map(|hint| view! { <span class="dim">{hint}</span> })}
                                                 {(contact.members > 1)
                                                     .then(|| {
                                                         view! {

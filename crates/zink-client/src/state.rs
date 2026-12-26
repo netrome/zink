@@ -745,6 +745,21 @@ impl<S: Store> ClientState<S> {
         Ok(())
     }
 
+    /// Remove a contact entry. Surfaces a failure, unlike the best-effort
+    /// removes: an entry left behind is a contact still there. The relay
+    /// override goes first, so it can never outlive the entry and apply
+    /// to a later one for the same key.
+    pub async fn remove_contact(&self, key: &PublicKey) -> Result<(), Error> {
+        let stem = contact_stem(key);
+        for ext in ["relays", "record", "name"] {
+            self.store
+                .delete(&self::key(&format!("{stem}.{ext}")))
+                .await
+                .map_err(storage)?;
+        }
+        Ok(())
+    }
+
     /// The manual relay override for a contact, if set (R5,
     /// relay-lifecycle.md): specs stored *beside* the record — never
     /// inside it, the scanned record stays immutable evidence. Keyed by

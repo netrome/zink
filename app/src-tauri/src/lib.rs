@@ -11,8 +11,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use zink_app_commands::{Commands, Emit, Locate, Notify};
 use zink_app_dto::{
     AddPreview, AppState, Conversation, ConversationMembers, Inbox, Key, MailboxAnswers, Message,
-    OutgoingImage, PersonPage, QrPayload, RecordPreview, SiblingOffer, SubjectAsk, UnknownMember,
-    WhoIsReport,
+    OutgoingImage, PersonPage, PersonRef, QrPayload, RecordPreview, SiblingOffer, SubjectAsk,
+    UnknownMember, WhoIsReport,
 };
 
 #[cfg(target_os = "android")]
@@ -177,13 +177,13 @@ async fn set_presence(commands: State<'_, Shared>, enabled: bool) -> Result<(), 
 }
 
 #[tauri::command]
-async fn vouch(commands: State<'_, Shared>, petname: String) -> Result<(), String> {
-    commands.vouch(petname).await
+async fn vouch(commands: State<'_, Shared>, key: String) -> Result<(), String> {
+    commands.vouch(key).await
 }
 
 #[tauri::command]
-async fn unvouch(commands: State<'_, Shared>, petname: String) -> Result<(), String> {
-    commands.unvouch(petname).await
+async fn unvouch(commands: State<'_, Shared>, key: String) -> Result<(), String> {
+    commands.unvouch(key).await
 }
 
 #[tauri::command]
@@ -227,21 +227,23 @@ async fn set_profile(
     commands.set_profile(name, relays, device_label).await
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 async fn add_contact(
     commands: State<'_, Shared>,
     payload: String,
     petname: Option<String>,
-) -> Result<String, String> {
-    commands.add_contact(payload, petname).await
+    device_of: Option<String>,
+) -> Result<PersonRef, String> {
+    commands.add_contact(payload, petname, device_of).await
 }
 
 #[tauri::command]
 async fn preview_contact(
     commands: State<'_, Shared>,
     payload: String,
+    petname: Option<String>,
 ) -> Result<AddPreview, String> {
-    commands.preview_contact(payload).await
+    commands.preview_contact(payload, petname).await
 }
 
 #[tauri::command]
@@ -260,10 +262,10 @@ async fn update_contact(commands: State<'_, Shared>, payload: String) -> Result<
 #[tauri::command]
 async fn rename_contact(
     commands: State<'_, Shared>,
-    current: String,
+    key: String,
     new: String,
 ) -> Result<(), String> {
-    commands.rename_contact(current, new).await
+    commands.rename_contact(key, new).await
 }
 
 #[tauri::command]
@@ -324,6 +326,11 @@ async fn ask_friend(
 }
 
 #[tauri::command]
+async fn delete_person(commands: State<'_, Shared>, id: String) -> Result<(), String> {
+    commands.delete_person(id).await
+}
+
+#[tauri::command]
 async fn rename_person(commands: State<'_, Shared>, id: String, new: String) -> Result<(), String> {
     commands.rename_person(id, new).await
 }
@@ -345,10 +352,10 @@ async fn split_person(commands: State<'_, Shared>, member: String) -> Result<Str
 #[tauri::command]
 async fn set_relay_override(
     commands: State<'_, Shared>,
-    petname: String,
+    key: String,
     relays: Vec<String>,
 ) -> Result<(), String> {
-    commands.set_relay_override(petname, relays).await
+    commands.set_relay_override(key, relays).await
 }
 
 #[tauri::command]
@@ -459,9 +466,13 @@ async fn lens_offers(commands: State<'_, Shared>) -> Result<Vec<SiblingOffer>, S
     commands.lens_offers().await
 }
 
-#[tauri::command]
-async fn accept_offer(commands: State<'_, Shared>, subject: String) -> Result<String, String> {
-    commands.accept_offer(subject).await
+#[tauri::command(rename_all = "snake_case")]
+async fn accept_offer(
+    commands: State<'_, Shared>,
+    subject: String,
+    device_of: Option<String>,
+) -> Result<PersonRef, String> {
+    commands.accept_offer(subject, device_of).await
 }
 
 #[tauri::command]
@@ -575,6 +586,7 @@ pub fn run() {
             page_refresh,
             ask_friend,
             ask_subject,
+            delete_person,
             rename_person,
             merge_persons,
             split_person,

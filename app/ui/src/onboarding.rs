@@ -2,7 +2,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use zink_app_dto::{
-    AddPreview, AppState, MailboxAnswers, QrPayload, RELAY_QR_PREFIX, RelayOffer, is_contact_code,
+    AddPreview, AppState, MailboxAnswers, PersonRef, QrPayload, RELAY_QR_PREFIX, RelayOffer,
+    is_contact_code,
 };
 
 use crate::{NoArgs, image, invoke};
@@ -53,9 +54,9 @@ pub(crate) fn OnboardingView(
     invite: RwSignal<Option<String>>,
     reload: impl Fn() + Copy + Send + 'static,
     on_done: impl Fn() + Copy + Send + 'static,
-    /// Setup ended by joining a friend, named as they were added: the next
+    /// Setup ended by joining a friend, the person they were added as: the next
     /// thing to do is write to them.
-    on_joined: impl Fn(String) + Copy + Send + 'static,
+    on_joined: impl Fn(PersonRef) + Copy + Send + 'static,
     err: impl Fn(String) + Copy + Send + 'static,
 ) -> impl IntoView {
     let step = RwSignal::new(if invite.with_untracked(Option::is_some) {
@@ -296,7 +297,7 @@ pub(crate) fn OnboardingView(
             match save(&name, &relays, &device_label, friend.as_ref()).await {
                 Ok((payload, first_contact)) => {
                     match first_contact {
-                        Some(Ok(petname)) => added.set(Some(petname)),
+                        Some(Ok(person)) => added.set(Some(person.label)),
                         Some(Err(e)) => err(e),
                         None => {}
                     }
@@ -356,7 +357,7 @@ pub(crate) fn OnboardingView(
             let saved = save(&name, &relays.get_untracked(), "", Some(&given)).await;
             joining.set(false);
             match saved {
-                Ok((_, Some(Ok(petname)))) => on_joined(petname),
+                Ok((_, Some(Ok(person)))) => on_joined(person),
                 Ok((_, Some(Err(e)))) => {
                     err(e);
                     on_done();
@@ -605,14 +606,14 @@ pub(crate) fn OnboardingView(
 
 /// Save the profile and, given the friend whose code started setup, add
 /// them as the first contact whatever became of their relays. Answers the
-/// new profile's code, and how adding the friend went: the name they were
-/// added under, or why they were not.
+/// new profile's code, and how adding the friend went: the person they were
+/// added as, or why they were not.
 async fn save(
     name: &str,
     relays: &[String],
     device_label: &str,
     friend: Option<&Friend>,
-) -> Result<(QrPayload, Option<Result<String, String>>), String> {
+) -> Result<(QrPayload, Option<Result<PersonRef, String>>), String> {
     #[derive(Serialize)]
     struct Args<'a> {
         name: &'a str,
@@ -635,6 +636,6 @@ async fn save(
     let add = Add {
         payload: &friend.payload,
     };
-    let added = invoke::invoke::<String>("add_contact", &add).await;
+    let added = invoke::invoke::<PersonRef>("add_contact", &add).await;
     Ok((code, Some(added)))
 }

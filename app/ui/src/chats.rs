@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use leptos::prelude::*;
-use zink_app_dto::{AppState, Conversation, Inbox, Key};
+use zink_app_dto::{AppState, Conversation, Inbox, Key, PersonRef};
 
-use crate::picker::PeoplePicker;
+use crate::picker::{PeoplePicker, picked};
 
 /// The new-chat picker's in-progress selection (S4, U8): App-lifetime
 /// signals, so a tab bounce (which remounts the view) can't destroy picks.
@@ -71,7 +71,7 @@ pub(crate) fn ChatsView(
     state: RwSignal<Option<AppState>>,
     picker: NewChatPicker,
     open_chat: impl Fn(String, String) + Copy + Send + 'static,
-    start_draft: impl Fn(Vec<String>) + Copy + Send + 'static,
+    start_draft: impl Fn(Vec<PersonRef>) + Copy + Send + 'static,
     open_key: impl Fn(Key) + Copy + Send + 'static,
 ) -> impl IntoView {
     // Whether the "new chat" picker is open (vs the plain list), plus the
@@ -85,7 +85,7 @@ pub(crate) fn ChatsView(
         selected.update(|selected| selected.clear());
     };
     let next = move |_| {
-        let picks: Vec<String> = selected.get_untracked().into_iter().collect();
+        let picks = selected.with_untracked(|selected| picked(&contacts.get_untracked(), selected));
         if picks.is_empty() {
             return;
         }

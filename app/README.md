@@ -12,7 +12,7 @@ dto/        wire types of the commands — the ONE place both sides of the
             deserializes, drift is a compile error. Plain serde structs, no
             other deps.
 commands/   the command layer, shared by every shell: one long-lived
-            zink-client `Client`; commands are thin — resolve petnames,
+            zink-client `Client`; commands are thin — label keys,
             hex-encode ids, base64 blobs (JSON IPC), render DTOs from the
             *stored DAG*. Builds for native and wasm32, so it names no
             runtime, window or filesystem: a shell supplies those through

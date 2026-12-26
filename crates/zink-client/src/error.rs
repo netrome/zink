@@ -31,9 +31,10 @@ pub enum Error {
     /// A scanned/pasted record that can't be used as a contact.
     #[error("unusable record: {0}")]
     InvalidRecord(String),
-    /// The chosen petname already names a different contact.
-    #[error("a different contact is already named {0:?}")]
-    PetnameCollision(String),
+    /// A name typed where someone must be picked out fits several: names
+    /// are not unique, so the caller picks by id or key.
+    #[error("{name:?} names several — pick one by id or key: {}", choices.join(", "))]
+    AmbiguousName { name: String, choices: Vec<String> },
     /// The record shares a key with an existing contact stored under a
     /// different petname — updating that entry must be explicit, never a
     /// side effect of an add that said "new contact" (multi-device.md §4).

@@ -27,7 +27,7 @@ use me::MeView;
 use onboarding::OnboardingView;
 use people::PeopleView;
 use person::PersonView;
-use zink_app_dto::{AppState, Inbox, Key, Message};
+use zink_app_dto::{AppState, Inbox, Key, Message, PersonRef};
 
 #[cfg(not(feature = "web"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
@@ -77,7 +77,7 @@ enum View {
         label: String,
     },
     Draft {
-        to: Vec<String>,
+        to: Vec<PersonRef>,
     },
     People,
     /// The person page for a contact person, by opaque person id (project
@@ -275,7 +275,7 @@ fn App() -> impl IntoView {
         load_messages(id.clone());
         view.set(View::Chat { id, label });
     };
-    let start_draft = move |to: Vec<String>| view.set(View::Draft { to });
+    let start_draft = move |to: Vec<PersonRef>| view.set(View::Draft { to });
     let open_person = move |id: String| view.set(View::Person { id });
     let open_key = move |key: Key| view.set(View::Key { key });
     // Onboarding done → drop the takeover and land on Chats.
@@ -287,7 +287,7 @@ fn App() -> impl IntoView {
     };
     // …or, having joined by a friend's invite, in a chat with them
     // (project 12): a draft, since nothing has been said yet.
-    let finish_joined = move |friend: String| {
+    let finish_joined = move |friend: PersonRef| {
         onboarding.set(false);
         load_state();
         load_conversations();

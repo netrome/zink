@@ -65,7 +65,7 @@ detail screen):
 
 > *Arbitrary local grouping* — bagging keys under one label you choose —
 > **landed with project 7 S2**: the person store (`persons/<id>`, ids minted
-> locally, labels collision-checked) is exactly the "new local same-person
+> locally, names may repeat) is exactly the "new local same-person
 > store" this note once deferred. Merge / split / rename are explicit acts,
 > evidence only ever *offers* a merge, and send-by-name resolves the person
 > label to every member key. Nothing groups on its own — clustering stays a

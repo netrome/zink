@@ -266,8 +266,7 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// label op this device authored about the same person is an ancestor
     /// of theirs — the sibling demonstrably saw my state, so its edit is
     /// later, not competing. Concurrent edits keep mine and surface
-    /// theirs with provenance; so does an adopted label that would
-    /// collide with an existing one — never forced. Adoption does not
+    /// theirs with provenance. Adoption does not
     /// re-emit: the original op reaches every sibling by itself.
     #[allow(clippy::too_many_arguments)]
     async fn adopt_label(
