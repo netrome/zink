@@ -559,14 +559,20 @@ Firebase, once:
 1. [console.firebase.google.com](https://console.firebase.google.com) →
    **Add project**.
 2. In the project: **Add app → Android**, package name `se.blankfors.zink`.
-3. **Project settings → Service accounts → Generate new private key**.
-   This downloads the service-account JSON.
+3. [console.cloud.google.com](https://console.cloud.google.com), same
+   project → **IAM & Admin → Service accounts → Create service account**,
+   role **Firebase Cloud Messaging API Admin**.
+4. On that account: **Keys → Add key → Create new key → JSON**. This
+   downloads the service-account JSON.
 
 ⚠️ That JSON is a credential: anyone holding it can send pushes as the app.
-Copy it straight to the gateway host; do not put it in the repo or on a
-build machine.
+Do not put it in the repo. The key under Firebase's own **Project settings →
+Service accounts** also works but administers the whole project; do not use
+it here.
 
-On the gateway host:
+With Nix, `nix build .#zink-push` is the binary as a package, for a server
+config to run with the JSON as a secret it manages. Otherwise, on the
+gateway host:
 
 ```sh
 cargo build --release -p zink-push

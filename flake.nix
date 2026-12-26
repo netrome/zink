@@ -248,6 +248,18 @@
           };
           default = zink-relay;
 
+          # `nix build .#zink-push` — the push gateway (DEV-SETUP §7),
+          # packaged like the relay.
+          zink-push = rustPlatform.buildRustPackage {
+            pname = "zink-push";
+            version = "0.1.0";
+            src = ./.;
+            cargoLock.lockFile = ./Cargo.lock;
+            buildAndTestSubdir = "crates/zink-push";
+            doCheck = false;
+            meta.mainProgram = "zink-push";
+          };
+
           # `nix build .#zink-web` — the web app as a directory of static
           # files (DEV-SETUP §6), for a server config to point its file
           # server at. app/ui is its own workspace, so it brings its own
