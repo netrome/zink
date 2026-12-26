@@ -282,7 +282,39 @@ impl<C: Clock, W: WallClock> FcmPush<C, W> {
         if fcm_error_code(&body).as_deref() == Some("UNREGISTERED") {
             return PushOutcome::Unregistered;
         }
-        PushOutcome::Rejected(format!("fcm: {status}"))
+        PushOutcome::Rejected(format!("fcm: {status}{}", fcm_error_reason(&body, token)))
+    }
+}
+
+/// The longest FCM error message kept for the log.
+const MAX_REASON_CHARS: usize = 200;
+
+/// FCM's own account of a refusal, for the operator's log: ` (STATUS:
+/// message)`, or nothing when the body carries neither. The message is
+/// Google's text about the request, so the token is cut out of it should
+/// Google ever quote it back, and its length is bounded.
+fn fcm_error_reason(body: &[u8], token: &FcmToken) -> String {
+    let Ok(json) = serde_json::from_slice::<Value>(body) else {
+        return String::new();
+    };
+    let field = |name: &str| {
+        json.get("error")
+            .and_then(|error| error.get(name))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    let message = field("message").map(|message| {
+        message
+            .replace(token.as_str(), "<token>")
+            .chars()
+            .take(MAX_REASON_CHARS)
+            .collect::<String>()
+    });
+    match (field("status"), message) {
+        (Some(status), Some(message)) => format!(" ({status}: {message})"),
+        (Some(status), None) => format!(" ({status})"),
+        (None, Some(message)) => format!(" ({message})"),
+        (None, None) => String::new(),
     }
 }
 

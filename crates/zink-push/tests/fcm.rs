@@ -205,6 +205,29 @@ async fn push__should_tell_a_refusal_from_an_outage() {
 
 #[tokio::test]
 #[allow(non_snake_case)]
+async fn push__should_report_fcms_reason_for_a_refusal_without_the_token() {
+    // Given: FCM refuses the message and quotes the token back
+    let rig = rig().await;
+    rig.google.script_sends(Script::Answer(
+        400,
+        r#"{"error":{"code":400,"message":"device-token is not a valid FCM registration token","status":"INVALID_ARGUMENT"}}"#.to_string(),
+    ));
+
+    // When
+    let outcome = rig.push.push(&token()).await;
+
+    // Then
+    assert_eq!(
+        outcome,
+        PushOutcome::Rejected(
+            "fcm: 400 Bad Request (INVALID_ARGUMENT: <token> is not a valid FCM registration token)"
+                .to_string()
+        )
+    );
+}
+
+#[tokio::test]
+#[allow(non_snake_case)]
 async fn push__should_buy_a_fresh_access_token_after_fcm_refuses_the_cached_one() {
     // Given: FCM refuses the first access token
     let rig = rig().await;
