@@ -1,4 +1,4 @@
-//! REAL-NETWORK SMOKE (project 12, S2): the relay's own wake sender POSTs a
+//! REAL-NETWORK SMOKE (project 14, S2): the relay's own wake sender POSTs a
 //! wake URL at a served gateway, which forwards it to a stand-in FCM. Pins
 //! the contract between the two binaries: the relay's empty POST is what
 //! the gateway accepts, and the gateway's statuses are what the relay reads.

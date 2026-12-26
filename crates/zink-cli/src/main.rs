@@ -1127,7 +1127,7 @@ fn blob_drafts(flags: &[(String, String)]) -> Result<Vec<BlobDraft>, String> {
 /// one-shot command pays per invocation; shortening trades that for iroh's
 /// ungraceful-abort warning on stderr. These replace the `ZINK_*_MS` env
 /// back-channel (project 3, P6): tuning is an interface, not a side door.
-/// `--wake-url` is the device's wake URL (project 12); a command run without
+/// `--wake-url` is the device's wake URL (project 14); a command run without
 /// it registers with none, which clears one a relay holds.
 async fn open_client(flags: &[(String, String)]) -> Result<Client, String> {
     let mut config = ClientConfig::default();

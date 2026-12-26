@@ -15,7 +15,7 @@ Status: **partially superseded.** ⚠️ marks open decisions.
 > current and shipped; the wire messages are pinned in
 > [mailbox-wire-protocol.md](./mailbox-wire-protocol.md).
 >
-> **§6 superseded again (project 12, 2026-11-28).** The relay does not send Web
+> **§6 superseded again (project 14, 2026-11-28).** The relay does not send Web
 > Push or hold VAPID keys. A device registers a **wake URL**; the relay POSTs it,
 > empty, for a deposit left undrained, and a separate push gateway turns that
 > into FCM or Web Push. §5's `register(push_sub?)` is `Register { wake }`. See

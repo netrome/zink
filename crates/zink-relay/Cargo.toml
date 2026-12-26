@@ -20,7 +20,7 @@ qrcode = { version = "0.14.1", default-features = false }
 # to name them; versions match iroh-relay's.
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
-# The wake sender's HTTPS client (project 12). Already compiled in via iroh,
+# The wake sender's HTTPS client (project 14). Already compiled in via iroh,
 # with these same features; a direct dep only to name it. `url` likewise
 # (iroh's own URL type), for reading a wake URL's scheme and host.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }

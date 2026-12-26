@@ -550,7 +550,7 @@ have them scan or paste your code again.
 
 ## 7. Deploying the push gateway
 
-`zink-push` turns a relay's wake POST into an FCM push (project 12). One
+`zink-push` turns a relay's wake POST into an FCM push (project 14). One
 gateway serves one app build: the one built against the same Firebase
 project. It needs a host with HTTPS (a reverse proxy) and holds one secret.
 

@@ -70,7 +70,7 @@ pub struct ClientConfig {
     /// (project 10 phase B); see `blobs::BlobLimits`.
     pub blob_limits: crate::blobs::BlobLimits,
     /// Where this device's relays may send a content-free wake when its
-    /// mail sits undrained (project 12). Sent with every `Register`, so
+    /// mail sits undrained (project 14). Sent with every `Register`, so
     /// each relay holds the current one; `None` (the default) clears it.
     /// Where the URL comes from is the edge's business: a push token on a
     /// phone, nothing on a desktop.

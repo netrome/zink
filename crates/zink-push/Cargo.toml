@@ -3,7 +3,7 @@ name = "zink-push"
 version.workspace = true
 edition.workspace = true
 
-# The push gateway (project 12): turns a relay's empty wake POST into a
+# The push gateway (project 14): turns a relay's empty wake POST into a
 # platform push. Every dependency below is already compiled into the
 # workspace through iroh and its relay server; none is new to the lockfile.
 [dependencies]

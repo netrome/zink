@@ -1,7 +1,9 @@
 # Push notifications: a wake URL, a stateless gateway, FCM
 
-> **Status: 🚧 in progress (started 2026-11-28; S1 landed the same
-> day).** Trigger: notifications on the
+> **Status: 🚧 in progress (started 2026-11-28; S1 and the S2 gateway
+> landed the same day).** Proposed as project 12 and renumbered 14 on
+> 2026-12-26, after projects 12 and 13 landed on main first. Trigger:
+> notifications on the
 > Android app are unreliable. The C4c design keeps the process alive with
 > a foreground service and a battery exemption, and its recorded limit
 > (live-delivery.md §5) is the one that bites: Android kills the process
@@ -181,10 +183,10 @@ relay drop the stored wake URL.
 - **S4 · FCM wake in the app.** Firebase config, the token file, the
   wake URL in `register`, the wake service calling the drain, and
   notifications posted from the result. The "who notifies, with what
-  title and body" logic moves out of `notify_arrivals` into a function
-  both the Tauri path and the headless path call. **Coordinate with
-  project 11 S5**, which moves the same code into a shared command crate
-  behind an edge port that includes "show notification".
+  title and body" logic already lives in the shared command crate
+  (`app/commands`, project 11 S5) behind the `Notify` edge port; the
+  headless path calls it with its own `Notify` adapter, which collects
+  the notifications for Kotlin to post.
 - **S5 · Live run.** Two phones and a laptop on the home relay and the
   deployed gateway. Done when: a message to a phone that has been
   screen-off and unplugged for over an hour, app swiped away, notifies
@@ -211,8 +213,7 @@ relay drop the stored wake URL.
   longer the wake mechanism.
 - **New `docs/design/push-wake.md`:** the durable rationale from this
   tracker, graduated when S4 lands.
-- **New ADR** (next free number when written; project 11 also plans
-  one): a centralized push gateway as a role distinct from relays, tied
+- **New ADR** (0006, the next free number): a centralized push gateway as a role distinct from relays, tied
   to tenets 5 and 9, with what it trusts and the escape hatches below.
 - **DEV-SETUP:** Firebase project setup and the gateway deploy.
 

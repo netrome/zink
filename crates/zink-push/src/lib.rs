@@ -1,4 +1,4 @@
-//! zink-push: the push gateway (project 12).
+//! zink-push: the push gateway (project 14).
 //!
 //! A relay that holds a device's wake URL sends it one empty POST when the
 //! device's mail sits undrained. For a device woken through Google's FCM,

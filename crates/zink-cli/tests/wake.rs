@@ -1,4 +1,4 @@
-//! REAL-NETWORK SMOKE (project 12, S1): a device registers a wake URL, a
+//! REAL-NETWORK SMOKE (project 14, S1): a device registers a wake URL, a
 //! deposit for it lands, and the relay POSTs that URL. Relay, both CLIs,
 //! and the HTTP wake are all live; the "gateway" is a loopback listener.
 

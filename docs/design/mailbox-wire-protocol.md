@@ -48,7 +48,7 @@ Status: **resolved for MVP.**
   backstop. A malicious relay can at worst nudge spuriously (= a fetch that finds
   nothing). Rationale and the rejected envelope-push alternative:
   live-delivery.md §3.
-- **The wake (project 12).** `Register` carries an optional **wake URL**; the
+- **The wake (project 14).** `Register` carries an optional **wake URL**; the
   relay stores the latest one per mailbox (`None` clears it) and answers
   `Registered { wake_accepted }`. The relay sends that URL **one POST with no
   body** when a deposit for the mailbox is left undrained:
@@ -119,7 +119,7 @@ such addition should ride a `MailboxResponse` version bump instead: since per-ty
 versioning landed, `MailboxResponse` can move to 2 and accept `{1, 2}` on its own,
 without disturbing `MessageCore` or anything else (SPEC §10).
 
-**Version 2 (project 12)** changed `Register` and `Registered` in place. Version 1
+**Version 2 (project 14)** changed `Register` and `Registered` in place. Version 1
 is not accepted alongside it: BORSH tags a variant by index, so a unit `Register`
 and `Register { wake }` cannot be told apart within one decoder, and every install
 was still ours. A v2 relay answers a v1 request `Malformed`, in a v2 response the
