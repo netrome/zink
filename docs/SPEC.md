@@ -384,8 +384,8 @@ visible.
   policy**; a relay that will not says so in its `Registered` answer
   (`wake_accepted: false`) and hosts the mailbox regardless. The wake URL is a bearer
   capability: whoever holds it can wake the device, so a client gives it only to
-  relays it registers with. *(Project 14; the native client's foreground service
-  remains until that project's app slices replace it.)*
+  relays it registers with. *(Project 14; it replaced the native client's foreground
+  service.)*
 - **Retention bounds recoverability.** Peer-to-peer backfill is the *primary* path;
   relay retention is a reluctant, TTL-bounded fallback for offline delivery, kept as
   minimal as possible.

@@ -99,6 +99,13 @@ and shown none. The drain is bounded at 10 s and the whole wake at 18 s.
 A wake starts no live-delivery loops: a loop's own drain would notify
 after the wake had already answered.
 
+**No foreground service.** The app used to hold its process alive with a
+foreground service, a permanent notification and a battery-exemption
+prompt (live-delivery.md §5), and Android killed it anyway. The wake
+replaces all three. The costs: a phone without Google Play services gets
+its mail when the app is next opened, and a backgrounded phone is no longer
+dialable, so direct delivery and peer sync to it fall back to the mailbox.
+
 **When the drain fails,** the phone posts a content-free "New messages".
 The relay asked for the wake because mail is waiting, and that is all that
 is known. ⚠️ It can be wrong in one case: the waiting mail is from the
@@ -141,9 +148,6 @@ Only the device's own relays are given it.
   silent. Google may deprioritise high-priority pushes that show nothing.
   The escape hatch, telling the relay which sender keys not to wake for,
   would tell it which keys are siblings.
-- ⚠️ **The foreground service** still runs beside the wake. Whether it is
-  retired, or kept for phones without Google Play services, follows the
-  live run.
 - ⚠️ **No Android JNI context is given to iroh,** with or without the wake.
   iroh then uses public DNS servers in place of the system's, and documents
   that a `panic = "abort"` build aborts on the first lookup; release builds

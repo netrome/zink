@@ -18,8 +18,9 @@ involvement or relay change; persisting presence; enforcing reciprocity.
 ## 2. Why reachability is not enough
 
 SPEC §5.1 says "reachability *is* the presence signal". That holds for
-routing, not for people: an Android device is dialable around the clock (the
-foreground service), so "reachable" does not mean "here". Presence is a
+routing, not for people: a device can be dialable with nobody at it (a desktop
+left running; an Android phone, around the clock, while it kept a foreground
+service), so "reachable" does not mean "here". Presence is a
 separate fact that only the device's owner can state — so the owner
 volunteers it, to keys they chose (tenet 3). Nobody is asked, least of all a
 relay (the query declined in [fast-failure.md](./fast-failure.md) §B stays

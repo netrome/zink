@@ -516,9 +516,9 @@ fn install_diagnostics(data_dir: &Path) {
         .with(file)
         .try_init()
         .ok();
-    // A fresh line per process: a "process start" with no heartbeats and
-    // no "subscription live" after it is the revived-but-idle signature
-    // (START_STICKY restarts the service; nothing restarts the loops).
+    // A fresh line per process: a "process start" followed by "push wake"
+    // and no heartbeats is a process a push started and Android froze
+    // again.
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "process start");
 }
 

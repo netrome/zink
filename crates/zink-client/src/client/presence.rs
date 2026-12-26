@@ -72,7 +72,7 @@ impl<C: Clock + Clone, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Cli
 
     /// The edge's statement that the user is at the app, or has left it.
     /// Presence is this and nothing else: a device that is merely running —
-    /// a phone's foreground service — is reachable, not here.
+    /// a phone woken by a push — is reachable, not here.
     pub fn set_foreground(&self, foreground: bool) {
         self.foreground.set(foreground);
     }

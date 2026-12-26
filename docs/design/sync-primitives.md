@@ -123,8 +123,8 @@ it is now also a server.
   endpoint that `accept`s `SYNC_ALPN` with a `SyncHandler` backed by the client's
   store. The `Client` owns the router for its lifetime.
 - **Lifecycle:** desktop serves while the app runs; Android serves while the
-  foreground service holds the process (the same FGS that already keeps the C4
-  subscription loop alive — no new mechanism). CLI serves for the life of a
+  app's process lives, which since project 14 retired the foreground service
+  means while the app is open or shortly after (push-wake.md). CLI serves for the life of a
   `listen` command. When the process is down, the peer is simply unreachable and
   the requester falls back to the relay/other peers — best-effort, tenet 6.
 - **Reachability = presence.** A reachable peer *is* an online, serving peer;

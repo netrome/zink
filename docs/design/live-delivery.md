@@ -201,10 +201,11 @@ connect → register → flush outbox → drain (fetch/ack) → loop {
 
 ## 5. Android: foreground service + Doze (the risk spike)
 
-> **No longer the only wake (project 14).** A phone whose process Android
-> froze or killed is now woken by a push: [push-wake.md](./push-wake.md).
-> The foreground service below still runs beside it; whether it stays is
-> decided after that project's live run.
+> **Retired (project 14, 2026-12-26).** The foreground service, its
+> permanent notification and the battery-exemption prompt are gone. A phone
+> whose process Android froze or killed is woken by a push instead:
+> [push-wake.md](./push-wake.md). What follows is the record of the design
+> that shipped before it.
 
 The reason C4 is flagged 🚩. Unknowns paper can't resolve:
 

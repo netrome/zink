@@ -19,8 +19,8 @@ commands/   the command layer, shared by every shell: one long-lived
             three small traits (`Emit`, `Notify`, `Locate`).
 src-tauri/  the Tauri shell: the edge traits over Tauri, one forwarding
             `#[tauri::command]` per command, diagnostics, startup.
-            All Kotlin under gen/android is Tauri-generated except (from C4c
-            on) the foreground-service shell.
+            All Kotlin under gen/android is Tauri-generated except the
+            push wake (`WakeService`, `PushRegistration`; project 14).
 ui/         the UI: Leptos (CSR, wasm32-only). Presentation ONLY —
             naming, ordering, threading, crypto all happen behind `invoke`
             (src/invoke.rs). Two builds of the same UI: for the Tauri webview

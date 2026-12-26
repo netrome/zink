@@ -98,14 +98,14 @@ relay drop the stored wake URL.
 | FCM message shape | Data-only, `priority: HIGH`, one fixed `collapse_key`, so a phone that was offline gets one wake rather than a backlog. |
 | What the phone does on wake | **Drain, then notify through the existing rules** (petname and preview after local decrypt, own devices silent). A generic "New message" posted straight from the push is rejected as the main path: send-to-self deposits every message to sibling devices, and only the device can tell a sibling from a contact (`notify_arrivals`), so a generic notification would buzz the phone for your own laptop's messages. |
 | Running Rust on wake | A JNI entry point in the app's Rust library that opens the client without the Activity or webview, drains every relay once, and returns the notifications for Kotlin to post. If the app's own client is already running in the process, the wake only tells it to drain. One process-wide guard keeps the two from opening the store at once. **This is the risk spike (S3).** |
-| When the drain can't finish in the wake window | **Built as proposed (S4): a content-free "New messages".** A rare false positive for own-device sends; the alternative was silence until the app is opened. ⚠️ Not confirmed by the user. |
+| When the drain can't finish in the wake window | **Built as proposed (S4): a content-free "New messages".** A rare false positive for own-device sends; the alternative was silence until the app is opened. Confirmed 2026-12-26, for now. |
 | Wakes for own-device messages | ⚠️ Open. The relay cannot tell a sibling from a contact, so messages sent from your laptop wake your phone, which drains and stays silent. Google may deprioritise high-priority pushes that do not produce a notification. Lean: accept and measure in the live run. The escape hatch is the device registering sender keys the relay should not wake for, which tells the relay which keys are siblings (mailbox-rendezvous-push.md §9 says it never learns that) and so needs its own decision. |
 | Which URLs a relay will POST to | **Resolved in S1 (2026-11-28): operator policy, `WakePolicy`.** Default `public`: `https` only, no redirects, and addresses that are or resolve to loopback, private, link-local, or reserved ranges are refused. `--wake-hosts` narrows that to named gateways, `--wake off` disables wakes, `--wake dev` allows `http` and private addresses for local testing. Allow-list-only was rejected as the default because every relay operator would have to opt in to each gateway. |
 | Where the gateway URL comes from | **A build-time constant in the app shell**, since the gateway is bound to the APK's Firebase project. Not a user setting. Desktop registers `None`. |
 | Firebase config in the APK | Lean: initialise Firebase from explicit options (project id, app id, API key, sender id) in a small committed config file, without the `google-services` Gradle plugin. These values are public identifiers, not secrets. Confirm in S4. |
 | Token from Kotlin to Rust | Kotlin writes the current token to a file in the app's data directory (on start and on `onNewToken`); the app shell reads it when it builds the wake URL for `register`. No plugin bridge. |
 | Where the service-account key lives | **Resolved 2026-12-26: on the gateway host, as a secret its config manages.** The key belongs to a service account that can only send FCM messages, not the Firebase project's admin key. On zep it is an agenix secret handed to the service as a systemd credential, readable by no login account. |
-| The foreground service | Stays until the live run proves the push path, then a separate decision: retire it (and the permanent "zink is connected" notification and battery-exemption prompt), or keep it as the path for phones without Google Play Services. Its manifest justification ("no push service exists in this system") must change either way. |
+| The foreground service | **Retired 2026-12-26 (S6),** with its permanent "zink is connected" notification and the battery-exemption prompt, ahead of the long-idle runs: it was an annoyance and Android killed the process anyway. Phones without Google Play services get their mail when the app is opened. |
 
 ## Constraints fixed by canon
 
@@ -245,16 +245,29 @@ relay drop the stored wake URL.
   - [x] The spike's token-in-logcat is gone; each wake's timings are
     still logged, and shown as a notification in debug builds only.
   - A relay's refusal of the wake URL stays a log line, not UI.
-  - [ ] On a phone: a message sent to a closed app notifies with nothing
-    done by hand.
+  - [x] On a phone (2026-12-26): after a reboot, with the app never
+    opened, messages from a laptop notified on their own. Two cold
+    wakes, debug build:
+
+    | Messages | Drain (to notifications) | Total (healing included) | Process age at push | FCM transit |
+    |---|---|---|---|---|
+    | 1 | 1582 ms | 2132 ms | 334 ms | 6480 ms |
+    | 1 | 908 ms | 1939 ms | 645 ms | 1334 ms |
+
+    Notifying before healing brought the drain from 5.6 s (S3) to 1 to
+    1.6 s. The first push after a reboot spent 6.5 s in FCM itself.
 - **S5 · Live run.** Two phones and a laptop on the home relay and the
   deployed gateway. Done when: a message to a phone that has been
   screen-off and unplugged for over an hour, app swiped away, notifies
   with petname and preview within a minute; the same holds overnight; a
   message sent from the laptop does not buzz its sibling phone; and the
   logs show whether own-device wakes got the app deprioritised.
-- **S6 · Foreground service decision.** Act on the live run: retire or
-  keep, and update the manifest and onboarding prompts to match.
+- [x] **S6 · Foreground service retired** (2026-12-26). `DeliveryService`,
+  its manifest entry and permissions, and the battery-exemption prompt
+  are removed; an upgraded install loses the old "Live delivery"
+  notification channel at next launch. A backgrounded phone is no longer
+  dialable, so direct delivery and peer sync to it fall back to the
+  mailbox and the wake (push-wake.md §5).
 
 ## Docs this will touch
 
