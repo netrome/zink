@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.enableEdgeToEdge
+import com.google.firebase.messaging.FirebaseMessaging
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -16,6 +17,9 @@ class MainActivity : TauriActivity() {
     // is in the foreground during onCreate.
     startForegroundService(Intent(this, DeliveryService::class.java))
     requestBatteryExemption()
+    // The push token (project 14): fetched on every launch, since
+    // `onNewToken` only fires when it changes.
+    FirebaseMessaging.getInstance().token.addOnSuccessListener { savePushToken(it) }
   }
 
   /**

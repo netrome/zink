@@ -4,6 +4,9 @@
 //! where the key file is), one forwarding `#[tauri::command]` per command,
 //! diagnostics, and startup.
 
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Once, OnceLock};
+
 use tauri::{AppHandle, Emitter, Manager, State};
 use zink_app_commands::{Commands, Emit, Locate, Notify};
 use zink_app_dto::{
@@ -12,55 +15,123 @@ use zink_app_dto::{
     WhoIsReport,
 };
 
-/// The command layer as this shell runs it — managed Tauri state, created
-/// in `setup`.
-type Shared = Commands<TauriEdge>;
+#[cfg(target_os = "android")]
+mod wake;
 
-/// What the shared commands need from Tauri.
+/// The command layer as this shell runs it — managed Tauri state.
+type Shared = Arc<Commands<AppEdge>>;
+
+/// The one command layer of this process, and its edge. On Android two
+/// things can start the process — the user opening the app, and a push
+/// wake with no Activity (`wake.rs`) — and whichever comes second must
+/// find the client the first one opened: two clients would be two
+/// endpoints racing over one store.
+struct Process {
+    commands: Shared,
+    edge: AppEdge,
+}
+
+static PROCESS: OnceLock<Process> = OnceLock::new();
+
+/// The process's command layer, created on first call. `data_dir` is the
+/// app data dir; both starters resolve the same one.
+fn process(data_dir: PathBuf) -> &'static Process {
+    PROCESS.get_or_init(|| {
+        let edge = AppEdge(Arc::new(EdgeState {
+            data_dir,
+            app: OnceLock::new(),
+            unshown: Mutex::default(),
+        }));
+        Process {
+            commands: Arc::new(Commands::new(edge.clone())),
+            edge,
+        }
+    })
+}
+
+/// What the shared commands need from the platform. Works with or without
+/// the Tauri app: a push wake runs the commands before any app exists.
 #[derive(Clone)]
-struct TauriEdge(AppHandle);
+struct AppEdge(Arc<EdgeState>);
 
-impl Emit for TauriEdge {
-    fn new_messages(&self, count: usize) {
-        let _ = self.0.emit("new-messages", count);
+struct EdgeState {
+    data_dir: PathBuf,
+    /// The Tauri app, once it has started in this process.
+    app: OnceLock<AppHandle>,
+    /// Notifications raised while no app was there to show them, as
+    /// (title, body). A push wake hands them to Kotlin to post.
+    unshown: Mutex<Vec<(String, String)>>,
+}
+
+impl AppEdge {
+    /// The Tauri app started: events and notifications go through it from
+    /// here on, starting with any notification nothing has shown yet.
+    fn attach(&self, app: AppHandle) {
+        let _ = self.0.app.set(app);
+        for (title, body) in self.take_unshown() {
+            self.notify(title, body);
+        }
     }
 
-    fn presence_changed(&self) {
-        let _ = self.0.emit("presence", ());
+    fn take_unshown(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut *self.0.unshown.lock().expect("unshown lock"))
     }
 }
 
-impl Notify for TauriEdge {
+impl Emit for AppEdge {
+    fn new_messages(&self, count: usize) {
+        if let Some(app) = self.0.app.get() {
+            let _ = app.emit("new-messages", count);
+        }
+    }
+
+    fn presence_changed(&self) {
+        if let Some(app) = self.0.app.get() {
+            let _ = app.emit("presence", ());
+        }
+    }
+}
+
+impl Notify for AppEdge {
     fn watching(&self) -> bool {
         self.0
-            .get_webview_window("main")
+            .app
+            .get()
+            .and_then(|app| app.get_webview_window("main"))
             .and_then(|window| window.is_focused().ok())
             .unwrap_or(false)
     }
 
     fn notify(&self, title: String, body: String) {
+        let Some(app) = self.0.app.get() else {
+            self.0
+                .unshown
+                .lock()
+                .expect("unshown lock")
+                .push((title, body));
+            return;
+        };
         use tauri_plugin_notification::NotificationExt;
-        let _ = self
-            .0
-            .notification()
-            .builder()
-            .title(title)
-            .body(body)
-            .show();
+        let _ = app.notification().builder().title(title).body(body).show();
     }
 }
 
-impl Locate for TauriEdge {
+impl Locate for AppEdge {
     /// `device.key` in the app data dir; client state sits beside it.
     fn key_location(&self) -> Result<String, String> {
-        let data_dir = self
-            .0
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("app data dir: {e}"))?;
-        std::fs::create_dir_all(&data_dir).map_err(|e| format!("create data dir: {e}"))?;
+        let data_dir = &self.0.data_dir;
+        std::fs::create_dir_all(data_dir).map_err(|e| format!("create data dir: {e}"))?;
         Ok(data_dir.join("device.key").to_string_lossy().into_owned())
     }
+}
+
+/// iroh's reqwest is built in "no provider" rustls mode: the process must
+/// install a default crypto provider before any client is built or it
+/// panics (aborts on mobile). Ring to match what iroh already links. A
+/// provider already installed (by the process's other starter) is the one
+/// wanted, so that answer is ignored.
+fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 /// C4c-i heartbeat: a Dozed/frozen process can't beat, so gaps between
@@ -405,15 +476,22 @@ async fn refresh(commands: State<'_, Shared>) -> Result<usize, String> {
 /// file in the app data dir (C4c-i): on Android stderr goes nowhere, and
 /// the background-delivery diagnosis reads this file the morning after —
 /// the subscription loop's lifecycle lines are the whole point.
-fn init_diagnostics(app: &AppHandle) {
+///
+/// Once per process: the app and a push wake both ask for it.
+fn init_diagnostics(data_dir: &Path) {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| install_diagnostics(data_dir));
+}
+
+fn install_diagnostics(data_dir: &Path) {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
     // The reconnect-backoff lines are debug-level in zink-client.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,zink_client=debug"));
     let stderr = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
-    let file = app.path().app_data_dir().ok().and_then(|dir| {
-        std::fs::create_dir_all(&dir).ok()?;
+    let file = Some(data_dir).and_then(|dir| {
+        std::fs::create_dir_all(dir).ok()?;
         let path = dir.join("diag.log");
         // Dumb rotation: one predecessor kept, nothing unbounded.
         if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 5 * 1024 * 1024) {
@@ -444,18 +522,16 @@ fn init_diagnostics(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // iroh's reqwest is built in "no provider" rustls mode: the process must
-    // install a default crypto provider before any client is built or it
-    // panics (aborts on mobile). Ring to match what iroh already links.
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .expect("install rustls crypto provider");
+    install_crypto_provider();
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .setup(|_app| {
-            init_diagnostics(_app.handle());
-            _app.manage(Commands::new(TauriEdge(_app.handle().clone())));
+            let data_dir = _app.path().app_data_dir()?;
+            init_diagnostics(&data_dir);
+            let process = process(data_dir);
+            process.edge.attach(_app.handle().clone());
+            _app.manage(process.commands.clone());
             spawn_heartbeat();
             // Android 13+ gates notifications behind a runtime permission;
             // ask once at startup, off the main thread (it shows a dialog).

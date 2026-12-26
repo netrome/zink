@@ -80,7 +80,16 @@ impl<E: Edge> Commands<E> {
         }
     }
 
+    /// The client with its live-delivery loops running: what every command
+    /// the UI issues works on.
     async fn client(&self) -> Result<Arc<Client>, String> {
+        let client = self.opened().await?;
+        self.spawn_subscriptions(&client).await;
+        Ok(client)
+    }
+
+    /// The client, opened on first use, without starting live delivery.
+    async fn opened(&self) -> Result<Arc<Client>, String> {
         let client = self
             .client
             .get_or_try_init(|| async {
@@ -137,7 +146,6 @@ impl<E: Edge> Commands<E> {
             })
             .await?
             .clone();
-        self.spawn_subscriptions(&client).await;
         Ok(client)
     }
 
@@ -1203,6 +1211,31 @@ impl<E: Edge> Commands<E> {
         // slice. Until then the diag log is where this shows up.
         for failure in &report.failed {
             tracing::warn!(relay = %failure.relay, error = %failure.error, "relay not drained");
+        }
+        Ok(report.received.len())
+    }
+
+    /// What a push wake does (project 14): drain every home relay once and
+    /// notify for what arrived, returning how many messages that was. The
+    /// notifications are composed here, after local decrypt; the push
+    /// carried nothing.
+    ///
+    /// Starts no live-delivery loops. A wake has seconds to finish, and the
+    /// shell must know when it is done: a loop's own drain would notify
+    /// after this call returned.
+    pub async fn wake(&self) -> Result<usize, String> {
+        let client = self.opened().await?;
+        let relays = client.home_relays().await;
+        if relays.is_empty() {
+            return Ok(0);
+        }
+        let report = client.recv(&relays).await?;
+        for failure in &report.failed {
+            tracing::warn!(relay = %failure.relay, error = %failure.error, "relay not drained");
+        }
+        if !report.received.is_empty() {
+            self.edge.new_messages(report.received.len());
+            notify_arrivals(&self.edge, &client, &self.notified, &report.received).await;
         }
         Ok(report.received.len())
     }

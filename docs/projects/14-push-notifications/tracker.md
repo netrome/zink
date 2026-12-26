@@ -180,6 +180,25 @@ relay drop the stored wake URL.
   mid-drain.
 
   Output: the numbers, and corrections to this proposal.
+  - [x] The build (2026-12-26). `firebase-messaging`, configured by four
+    identifiers in `res/values/firebase.xml` instead of
+    `google-services.json` and its Gradle plugin. `WakeService` receives
+    the push and calls the JNI entry point (`app/src-tauri/src/wake.rs`),
+    which runs the new `Commands::wake`: open the client, drain every
+    home relay once, compose the notifications, all inside 15 seconds.
+    Kotlin posts what comes back, and for the spike also posts each
+    wake's timings on a "Wake diagnostics" channel and prints the token
+    to logcat.
+  - **Store guard, settled by construction:** the process has one
+    command layer (`process()` in the app shell), which the Tauri app and
+    the wake both use, so there is one client whichever starts first. Its
+    edge works without the app: notifications raised before the app
+    exists are handed to Kotlin, or shown by the app if it starts first.
+  - A wake starts no live-delivery loops: a loop's own drain would
+    notify after the wake had returned its notifications.
+  - This build registers no wake URL (S4), so a wake is sent by hand:
+    `curl -X POST https://<push-host>/fcm/<token>`.
+  - [ ] The measurements, on a real phone.
 - **S4 · FCM wake in the app.** Firebase config, the token file, the
   wake URL in `register`, the wake service calling the drain, and
   notifications posted from the result. The "who notifies, with what

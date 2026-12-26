@@ -28,6 +28,13 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 zink-app-commands = { path = "../commands" }
 zink-app-dto = { path = "../dto" }
 
+# The push wake's entry point from Kotlin (src/wake.rs). Both are already in
+# the tree (jni through Tauri's Android runtime, serde_json through its
+# IPC): direct edges, not new dependencies.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+serde_json = "1"
+
 # Debug APKs carry the native lib; without this it's ~350 MB of debuginfo.
 # Android debugging happens via logcat, not a native debugger.
 [profile.dev]
