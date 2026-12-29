@@ -5,7 +5,10 @@
   "identifier": "se.blankfors.zink",
   "build": {
     "frontendDist": "../dist",
-    "beforeDevCommand": "sh -c 'sh \"$(git rev-parse --show-toplevel)/app/ui/build.sh\"'",
+    "beforeDevCommand": {
+      "script": "sh -c 'sh \"$(git rev-parse --show-toplevel)/app/ui/build.sh\"'",
+      "wait": true
+    },
     "beforeBuildCommand": "sh -c 'sh \"$(git rev-parse --show-toplevel)/app/ui/build.sh\"'"
   },
   "app": {

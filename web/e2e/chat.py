@@ -95,6 +95,9 @@ class Browser:
             time.sleep(0.2)
         self.fail(what)
 
+    def resize(self, height):
+        webdriver("POST", f"/session/{self.session}/window/rect", {"width": 420, "height": height})
+
     def back(self):
         """The browser's own back button."""
         webdriver("POST", f"/session/{self.session}/back", {})
@@ -1054,10 +1057,22 @@ alice.back()
 alice.wait_for("conversations")
 alice.click("conversations")
 alice.wait_for("look at this one")
+alice.resize(400)
 alice.js("document.querySelector('.row').click()")
 
-# Then: back from it is Chats, wherever it was opened
+# Then: it is at its latest message, in a window too low to hold them all,
+# with the message box in sight
 alice.wait_for("hello bob, from a browser")
+alice.wait_until(
+    "const list = document.querySelector('.messages');"
+    "const last = [...list.querySelectorAll('.msg')].at(-1).getBoundingClientRect();"
+    "const box = document.querySelector('.composer-row').getBoundingClientRect();"
+    "return list.scrollTop > 0 && last.bottom <= box.top && box.bottom <= innerHeight;",
+    "does not open a long chat at its end",
+)
+alice.resize(860)
+
+# Then: back from it is Chats, wherever it was opened
 alice.back()
 alice.wait_for("+ new chat")
 print("ok: a contact's page, and the pages under it")

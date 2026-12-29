@@ -190,19 +190,24 @@ pub(crate) fn ChatView(
             pinned.set_value(slack < 60);
         }
     };
+    let follow = move || {
+        // The chat may have been left by the time a frame or image is ready.
+        if pinned.try_get_value() != Some(true) {
+            return;
+        }
+        if let Some(list) = list_ref.try_get_untracked().flatten() {
+            list.set_scroll_top(list.scroll_height());
+        }
+    };
     Effect::new(move |_| {
         messages.track();
         thumbs.track(); // a late thumbnail grows the list under the reader
         // After the frame paints the new rows — the effect can run first.
-        request_animation_frame(move || {
-            if !pinned.get_value() {
-                return;
-            }
-            if let Some(list) = list_ref.get_untracked() {
-                list.set_scroll_top(list.scroll_height());
-            }
-        });
+        request_animation_frame(follow);
     });
+    // A keyboard coming up takes its room from the end of the list.
+    let resized = window_event_listener(leptos::ev::resize, move |_| follow());
+    on_cleanup(move || resized.remove());
 
     // Fetch (cache-backed) every visible thumbnail not yet loaded — and
     // re-ask for the ones unavailable last time: a reload means something
@@ -652,6 +657,7 @@ pub(crate) fn ChatView(
                                                     <img
                                                         class="thumb"
                                                         src=url
+                                                        on:load=move |_| follow()
                                                         on:click=move |_| open_full(
                                                             message_id.clone(),
                                                             target.clone(),

@@ -136,7 +136,12 @@
     /* Online marker (project 13): shown only on evidence, never greyed out. */
     .online { display: inline-block; width: .55rem; height: .55rem; margin-right: .4rem;
               border-radius: 50%; background: var(--ok); vertical-align: middle; }
-    .messages { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: .4rem; padding: .4rem 0; }
+    /* A chat is as tall as the window, so that its messages scroll and not
+       the page: the header and the message box stay in sight. */
+    body:has(.messages) { height: 100dvh; }
+    main:has(> .messages) { min-height: 0; }
+    main:has(> .messages) > .panel { flex: none; max-height: 60%; overflow-y: auto; }
+    .messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: .4rem; padding: .4rem 0; }
     .day { text-align: center; color: var(--muted); font-size: var(--text-xs); margin-top: .3rem; }
     .msg { max-width: 85%; align-self: flex-start; background: var(--surface-alt);
            border-radius: var(--radius); padding: .4rem .6rem; word-break: break-word; }
