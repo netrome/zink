@@ -184,6 +184,13 @@ screen that opened it. A reload starts on Chats. Each screen is an entry in
 the browser's session history, which is what the system buttons follow
 (`app/ui/src/nav.rs`).
 
+**One profile header, one edit button** (`app/ui/src/profile.rs`). Me and
+every contact open with the same thing: photo (or initial), name, one line
+under it, and ✎. The button opens the same screen for both. For a contact it
+edits my lens, for me what I claim, and the screen says who sees the change.
+Under a contact's name is the name they give themself, when it differs; under
+mine, this device's label. A stranger has no ✎.
+
 **Every rendered identifier navigates to the person page** (project 7 S4):
 chat sender lines, members-panel rows, and wild-key rows tap through to the
 §1 lens (a member key lands on its person's page; a stranger key on the

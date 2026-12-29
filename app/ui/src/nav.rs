@@ -36,6 +36,17 @@ pub(crate) enum View {
         key: Key,
     },
     Me,
+    /// Changing a profile's name and photo.
+    Edit {
+        whom: Whom,
+    },
+}
+
+/// Whose profile: mine, or a contact's by person id.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Whom {
+    Me,
+    Person(String),
 }
 
 /// Where back leads from a view.
@@ -52,7 +63,7 @@ impl View {
         match self {
             View::Chats => Parent::Outside,
             View::Chat { .. } | View::Draft { .. } | View::People | View::Me => Parent::Chats,
-            View::Person { .. } | View::Key { .. } => Parent::Opener,
+            View::Person { .. } | View::Key { .. } | View::Edit { .. } => Parent::Opener,
         }
     }
 }

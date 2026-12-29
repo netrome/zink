@@ -4,16 +4,14 @@ use serde::Serialize;
 use zink_app_dto::{AppState, QrPayload, RELAY_QR_PREFIX, RecordPreview};
 
 use crate::invite::InviteLink;
-use crate::{NoArgs, avatar_data_url, image, invoke};
+use crate::nav::Whom;
+use crate::profile::ProfileHeader;
+use crate::{NoArgs, avatar_data_url, invoke};
 
 /// The Me form's in-progress edits (S4, U8): App-lifetime signals, so a tab
 /// bounce (which remounts the view) can't destroy typing.
 #[derive(Clone, Copy)]
 pub(crate) struct MeForm {
-    pub name: RwSignal<String>,
-    /// The device qualifier beside the name ("phone", "laptop") — the S1
-    /// split: `name` is the person, this is the device.
-    pub device_label: RwSignal<String>,
     pub relays: RwSignal<Vec<String>>,
     pub new_relay: RwSignal<String>,
     /// Set by any edit, cleared on save — blocks the prefill from
@@ -24,8 +22,6 @@ pub(crate) struct MeForm {
 impl Default for MeForm {
     fn default() -> Self {
         Self {
-            name: RwSignal::new(String::new()),
-            device_label: RwSignal::new(String::new()),
             relays: RwSignal::new(Vec::new()),
             new_relay: RwSignal::new(String::new()),
             dirty: RwSignal::new(false),
@@ -42,14 +38,13 @@ pub(crate) fn MeView(
     state: RwSignal<Option<AppState>>,
     reload: impl Fn() + Copy + Send + 'static,
     form: MeForm,
+    open_edit: impl Fn(Whom) + Copy + Send + Sync + 'static,
     ok: impl Fn(&str) + Copy + Send + 'static,
     err: impl Fn(String) + Copy + Send + 'static,
 ) -> impl IntoView {
     // The home-relay set (U5 multi-relay), edited locally and persisted on
     // save; `new_relay` is the add field.
     let MeForm {
-        name,
-        device_label,
         relays,
         new_relay,
         dirty,
@@ -63,12 +58,6 @@ pub(crate) fn MeView(
         if let Some(state) = state.get() {
             if dirty.get_untracked() {
                 return;
-            }
-            if let Some(profile_name) = state.name {
-                name.set(profile_name);
-            }
-            if let Some(label) = state.device_label {
-                device_label.set(label);
             }
             relays.set(state.relays);
         }
@@ -107,19 +96,20 @@ pub(crate) fn MeView(
     };
 
     let save = move |_| {
-        let (name, relays) = (name.get_untracked(), relays.get_untracked());
-        let device_label = device_label.get_untracked();
+        // The name is changed on the edit screen; saving relays keeps it.
+        let Some(name) = state.get_untracked().and_then(|state| state.name) else {
+            return;
+        };
+        let relays = relays.get_untracked();
         spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
                 name: &'a str,
                 relays: &'a [String],
-                device_label: &'a str,
             }
             let args = Args {
                 name: &name,
                 relays: &relays,
-                device_label: &device_label,
             };
             match invoke::invoke::<QrPayload>("set_profile", &args).await {
                 Ok(_) => {
@@ -133,8 +123,7 @@ pub(crate) fn MeView(
         });
     };
 
-    // Own avatar (D1d): preview loaded from the store, replaced via the
-    // picker (canvas-downscaled, then encrypted + pushed on the Rust side).
+    // Own avatar (D1d), from the store.
     let my_avatar = RwSignal::new(None::<String>);
     Effect::new(move |_| {
         if let Some(loaded) = state.get() {
@@ -146,34 +135,6 @@ pub(crate) fn MeView(
             });
         }
     });
-    let pick_avatar = move |ev: leptos::ev::Event| {
-        let input = event_target::<web_sys::HtmlInputElement>(&ev);
-        let Some(file) = input.files().and_then(|files| files.get(0)) else {
-            return;
-        };
-        spawn_local(async move {
-            let (b64, preview) = match image::prepare_avatar(&file).await {
-                Ok(prepared) => prepared,
-                Err(e) => return err(e),
-            };
-            #[derive(Serialize)]
-            struct Args<'a> {
-                image: &'a str,
-            }
-            let args = Args { image: &b64 };
-            match invoke::invoke::<usize>("set_avatar", &args).await {
-                Ok(pushed) => {
-                    my_avatar.set(Some(preview));
-                    ok(&format!(
-                        "avatar set — pushed to {pushed} relay(s); contacts pick it up \
-                         from a re-scanned QR or a who-is"
-                    ));
-                }
-                Err(e) => err(e),
-            }
-        });
-    };
-
     // Pair mode (D3e, multi-device.md §3): a scanned/pasted record is
     // previewed — name + full-key fingerprint — and NOTHING is signed
     // until the explicit confirm.
@@ -326,33 +287,22 @@ pub(crate) fn MeView(
 
     view! {
         <main>
-            <h3>"me"</h3>
+            {move || {
+                state
+                    .get()
+                    .map(|state| {
+                        let edit = Callback::new(move |()| open_edit(Whom::Me));
+                        view! {
+                            <ProfileHeader
+                                photo=my_avatar
+                                name=state.name.unwrap_or_default()
+                                line=state.device_label
+                                edit=Some(edit)
+                            />
+                        }
+                    })
+            }}
             {crate::browser_setup()}
-            <div class="pending">
-                {move || {
-                    my_avatar.get().map(|url| view! { <img class="avatar avatar-lg" src=url /> })
-                }}
-                <label>
-                    "avatar: "
-                    <input type="file" accept="image/*" on:change=pick_avatar />
-                </label>
-            </div>
-            <input
-                placeholder="how contacts see you"
-                prop:value=move || name.get()
-                on:input=move |ev| {
-                    name.set(event_target_value(&ev));
-                    dirty.set(true);
-                }
-            />
-            <input
-                placeholder="this device — phone, laptop… (optional)"
-                prop:value=move || device_label.get()
-                on:input=move |ev| {
-                    device_label.set(event_target_value(&ev));
-                    dirty.set(true);
-                }
-            />
             <h3>"online marker"</h3>
             {move || {
                 let on = state.get().is_none_or(|state| state.presence);

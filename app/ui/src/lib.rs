@@ -5,6 +5,7 @@
 mod chat;
 mod chats;
 mod draft;
+mod icons;
 mod image;
 mod invite;
 mod invoke;
@@ -14,6 +15,7 @@ mod onboarding;
 mod people;
 mod person;
 mod picker;
+mod profile;
 #[cfg(feature = "web")]
 mod web;
 
@@ -25,10 +27,11 @@ use chat::ChatView;
 use chats::ChatsView;
 use draft::DraftChatView;
 use me::MeView;
-use nav::{Nav, View};
+use nav::{Nav, View, Whom};
 use onboarding::OnboardingView;
 use people::PeopleView;
 use person::PersonView;
+use profile::EditView;
 use zink_app_dto::{AppState, Inbox, Key, Message, PersonRef};
 
 #[cfg(not(feature = "web"))]
@@ -201,7 +204,7 @@ fn App() -> impl IntoView {
                 load_messages(id.clone());
             }
             View::People | View::Me => load_state(),
-            View::Draft { .. } | View::Person { .. } | View::Key { .. } => {}
+            View::Draft { .. } | View::Person { .. } | View::Key { .. } | View::Edit { .. } => {}
         }
         view.set(next);
     }));
@@ -265,6 +268,7 @@ fn App() -> impl IntoView {
     let start_draft = move |to: Vec<PersonRef>| nav.open(View::Draft { to });
     let open_person = move |id: String| nav.open(View::Person { id });
     let open_key = move |key: Key| nav.open(View::Key { key });
+    let open_edit = move |whom: Whom| nav.open(View::Edit { whom });
     // Onboarding done → drop the takeover and land on Chats.
     let finish_onboarding = move || {
         onboarding.set(false);
@@ -369,6 +373,7 @@ fn App() -> impl IntoView {
                     back=back
                     open_chat=open_chat
                     start_draft=start_draft
+                    open_edit=open_edit
                     ok=ok
                     err=err
                 />
@@ -381,13 +386,25 @@ fn App() -> impl IntoView {
                     back=back
                     open_chat=open_chat
                     start_draft=start_draft
+                    open_edit=open_edit
                     ok=ok
                     err=err
                 />
             }
             .into_any(),
             View::Me => view! {
-                <MeView state=state reload=load_state form=me_form ok=ok err=err />
+                <MeView
+                    state=state
+                    reload=load_state
+                    form=me_form
+                    open_edit=open_edit
+                    ok=ok
+                    err=err
+                />
+            }
+            .into_any(),
+            View::Edit { whom } => view! {
+                <EditView whom=whom reload=load_state back=back ok=ok err=err />
             }
             .into_any(),
         }}
@@ -414,14 +431,22 @@ fn App() -> impl IntoView {
             </button>
             <button
                 class:active=move || {
-                    matches!(view.get(), View::People | View::Person { .. } | View::Key { .. })
+                    matches!(
+                        view.get(),
+                        View::People
+                            | View::Person { .. }
+                            | View::Key { .. }
+                            | View::Edit { whom: Whom::Person(_) }
+                    )
                 }
                 on:click=move |_| nav.open(View::People)
             >
                 "People"
             </button>
             <button
-                class:active=move || view.get() == View::Me
+                class:active=move || {
+                    matches!(view.get(), View::Me | View::Edit { whom: Whom::Me })
+                }
                 on:click=move |_| nav.open(View::Me)
             >
                 "Me"

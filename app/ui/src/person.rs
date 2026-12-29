@@ -9,7 +9,10 @@ use zink_app_dto::{
 };
 
 use crate::chats::ConversationRow;
+use crate::icons::{self, IconButton};
+use crate::nav::Whom;
 use crate::people::SameName;
+use crate::profile::ProfileHeader;
 use crate::{avatar_data_url, image, invoke};
 
 /// What the router hands the page (project 7 S3): a contact person by
@@ -63,6 +66,7 @@ pub(crate) fn PersonView(
     back: impl Fn() + Copy + Send + 'static,
     open_chat: impl Fn(String, String) + Copy + Send + 'static,
     start_draft: impl Fn(Vec<PersonRef>) + Copy + Send + 'static,
+    open_edit: impl Fn(Whom) + Copy + Send + Sync + 'static,
     ok: impl Fn(&str) + Copy + Send + 'static,
     err: impl Fn(String) + Copy + Send + 'static,
 ) -> impl IntoView {
@@ -71,7 +75,6 @@ pub(crate) fn PersonView(
     let avatar = RwSignal::new(None::<String>);
     let chats = RwSignal::new(Vec::<Conversation>::new());
     let lens = RwSignal::new(Lens::Mine);
-    let rename_to = RwSignal::new(String::new());
     let merge_pick = RwSignal::new(String::new());
     let override_input = RwSignal::new(String::new());
     // Repudiation is armed-then-confirmed per key — it publishes.
@@ -101,7 +104,6 @@ pub(crate) fn PersonView(
     };
 
     let apply = move |loaded: PersonPage| {
-        rename_to.set(loaded.label.clone());
         let avatar_key = loaded.avatar_key.clone();
         if let Some(info) = &loaded.person {
             load_chats(info.id.clone());
@@ -152,41 +154,6 @@ pub(crate) fn PersonView(
         });
     };
     load_page();
-
-    // Rename the person — the addressing label, my lens (S2). Acts key on
-    // the page's person id; the id survives the label move, so the target
-    // stays valid and the reload just re-renders.
-    let do_rename = move || {
-        let Some(current) = page.get_untracked() else {
-            return;
-        };
-        let Some(info) = current.person else {
-            return;
-        };
-        let new = rename_to.get_untracked();
-        if new.trim().is_empty() || new == current.label {
-            return;
-        }
-        spawn_local(async move {
-            #[derive(Serialize)]
-            struct Args<'a> {
-                id: &'a str,
-                new: &'a str,
-            }
-            let args = Args {
-                id: &info.id,
-                new: &new,
-            };
-            match invoke::invoke::<serde::de::IgnoredAny>("rename_person", &args).await {
-                Ok(_) => {
-                    reload();
-                    load_page();
-                    ok(&format!("renamed to {new}"));
-                }
-                Err(e) => err(e),
-            }
-        });
-    };
 
     // The explicit clustering act (S2): merge another person into this one.
     // Evidence only ever offers; this is the accept. The picker's value is
@@ -349,56 +316,6 @@ pub(crate) fn PersonView(
                     } else {
                         "override set — your relays win until you clear them or rescan"
                     });
-                }
-                Err(e) => err(e),
-            }
-        });
-    };
-
-    // A local photo (U6, my lens): only I see it; never published.
-    let set_photo = move |ev: leptos::ev::Event, key: String| {
-        let input = event_target::<web_sys::HtmlInputElement>(&ev);
-        let Some(file) = input.files().and_then(|files| files.get(0)) else {
-            return;
-        };
-        spawn_local(async move {
-            let (b64, preview) = match image::prepare_avatar(&file).await {
-                Ok(prepared) => prepared,
-                Err(e) => return err(e),
-            };
-            #[derive(Serialize)]
-            struct Args<'a> {
-                key: &'a str,
-                image: &'a str,
-            }
-            let args = Args {
-                key: &key,
-                image: &b64,
-            };
-            match invoke::invoke::<serde::de::IgnoredAny>("set_local_avatar", &args).await {
-                Ok(_) => {
-                    avatar.set(Some(preview));
-                    reload();
-                    load_page();
-                    ok("photo set — only you see it");
-                }
-                Err(e) => err(e),
-            }
-        });
-    };
-    let clear_photo = move |key: String| {
-        spawn_local(async move {
-            #[derive(Serialize)]
-            struct Args<'a> {
-                key: &'a str,
-            }
-            let args = Args { key: &key };
-            match invoke::invoke::<serde::de::IgnoredAny>("clear_local_avatar", &args).await {
-                Ok(_) => {
-                    avatar.set(avatar_data_url(&key).await.ok().flatten());
-                    reload();
-                    load_page();
-                    ok("using their photo again");
                 }
                 Err(e) => err(e),
             }
@@ -685,9 +602,7 @@ pub(crate) fn PersonView(
 
     view! {
         <main>
-            <button class="secondary" on:click=move |_| back()>
-                "‹ back"
-            </button>
+            <IconButton icon=icons::BACK name="back" press=back />
             {move || {
                 page.get()
                     .map(|current| {
@@ -710,19 +625,16 @@ pub(crate) fn PersonView(
                             .unwrap_or_default();
                         let person_id = current.person.as_ref().map(|person| person.id.clone());
                         let stranger = current.stranger.clone();
+                        let line = match &stranger {
+                            Some(_) => Some("not a contact".to_string()),
+                            None => other_name(&label, &devices)
+                                .map(|name| format!("calls themself \u{201c}{name}\u{201d}")),
+                        };
+                        let edit = person_id
+                            .clone()
+                            .map(|id| Callback::new(move |()| open_edit(Whom::Person(id.clone()))));
                         view! {
-                            // ── header: avatar + label + the person acts ──
-                            <div class="pending">
-                                {move || {
-                                    avatar
-                                        .get()
-                                        .map(|url| view! { <img class="avatar avatar-lg" src=url /> })
-                                }}
-                                <h3>{label.clone()}</h3>
-                                {stranger
-                                    .is_some()
-                                    .then(|| view! { <span class="dim">"— not a contact"</span> })}
-                            </div>
+                            <ProfileHeader photo=avatar name=label.clone() line=line edit=edit />
                             {stranger
                                 .as_ref()
                                 .map(|info| {
@@ -871,23 +783,8 @@ pub(crate) fn PersonView(
                                 match lens.get() {
                                     Lens::Mine => {
                                         let photo_key = photo_key.clone();
-                                        let pick_key = photo_key.clone();
-                                        let clear_key = photo_key.clone();
                                         let share_key = photo_key.clone();
                                         view! {
-                                            {is_person
-                                                .then(|| {
-                                                    view! {
-                                                        <div class="dim">"your name for them"</div>
-                                                        <input
-                                                            prop:value=move || rename_to.get()
-                                                            on:input=move |ev| rename_to.set(event_target_value(&ev))
-                                                        />
-                                                        <button class="secondary" on:click=move |_| do_rename()>
-                                                            "rename"
-                                                        </button>
-                                                    }
-                                                })}
                                             // Sibling rename conflicts (S6):
                                             // provenance shown, nothing
                                             // arbitrates — taking theirs is
@@ -917,25 +814,6 @@ pub(crate) fn PersonView(
                                             {(!photo_key.is_empty())
                                                 .then(|| {
                                                     view! {
-                                                        <label class="dim">
-                                                            "your photo for them: "
-                                                            <input
-                                                                type="file"
-                                                                accept="image/*"
-                                                                on:change=move |ev| set_photo(ev, pick_key.clone())
-                                                            />
-                                                        </label>
-                                                        {has_local
-                                                            .then(|| {
-                                                                view! {
-                                                                    <button
-                                                                        class="secondary"
-                                                                        on:click=move |_| clear_photo(clear_key.clone())
-                                                                    >
-                                                                        "use their photo instead"
-                                                                    </button>
-                                                                }
-                                                            })}
                                                         // The photo share (S5), beside the
                                                         // vouch in spirit: explicit, and the
                                                         // copy owns what it publishes.
@@ -1178,6 +1056,15 @@ pub(crate) fn PersonView(
             }}
         </main>
     }
+}
+
+/// The name they give themself, when it is not the one I know them by.
+fn other_name(label: &str, devices: &[DeviceCard]) -> Option<String> {
+    devices
+        .iter()
+        .filter_map(|card| card.self_name.as_ref())
+        .find(|name| *name != label)
+        .cloned()
 }
 
 /// Arm a confirm for `what`. Armed-forever is a footgun (S4): an untouched

@@ -35,13 +35,13 @@ conversation id along with a notification.
 | Decision | Resolution |
 |---|---|
 | One page | Me, contacts and strangers share one header component: photo, name, one line under it, actions. Rows below it differ. |
-| One edit button | ✎ is in the same place on Me and on a contact, and opens the same sheet: photo and name. On a contact it edits **my lens**, on Me **what I claim**. One line in the sheet says who sees the change. Me's sheet also has the device label. A stranger has no ✎: there is no lens to edit until they are added. |
+| One edit button | ✎ is in the same place on Me and on a contact, and opens the same screen: photo and name, applied together by **save**. A screen and not an overlay, so back leaves it like any other. On a contact it edits **my lens**, on Me **what I claim**. One line on it says who sees the change. Mine also has the device label. A stranger has no ✎: there is no lens to edit until they are added, which also means no photo of mine for them until then. |
 | Lens tabs | Removed. My lens is the page itself, their claim is the line under the name (per device on its page), and friends' views move to *Shared with friends*. The three layers stay visually separate, as ui-design-system.md §1 requires. |
 | Shared with friends | Both directions: what I share about them (name, photo), and what each friend tells me, with the per-friend ask. The line saying the friend will know I asked stays next to the ask. |
 | Devices | A list, then a page per device: fingerprint, claims, link evidence, relays and override, split, "this key isn't them anymore". On Me: this device's fingerprint, linked devices, link / unlink / mark compromised. |
 | Me settings (⚙) | Online marker and relays, plus the browser notices. A relay shows as its host; the full spec is one tap down. |
 | QR | Its own screen, on Me only: the code, copy invite link, copy code. The raw text is not printed. Opening it saves nothing. |
-| Saving | Each edit saves where it is made. The "save & show my code" button goes, and a relay is saved when it is added or removed. `set_profile` takes name and relays together, so each sheet sends the stored value for the part it does not edit. |
+| Saving | Each edit saves where it is made. The "save & show my code" button goes, and a relay is saved when it is added or removed. `set_profile` takes name and relays together, so each screen sends the stored value for the part it does not edit. |
 | What stays on the front | Whatever needs a decision or attention: disavowal warnings, a sibling's conflicting rename, no home relay, a stranger's add / ignore / ask. Moving a warning one tap down would hide it. |
 | Back | The app writes browser history as it navigates, and the system back button follows it. Tauri's Android shell already sends back to the webview's history; today there is none, so back leaves the app. From a subpage back goes to its parent, from a chat, People or Me to Chats, from Chats out of the app. The on-screen ‹ does the same thing. |
 | Under the hood | A *Diagnostics* page, last in ⚙, in every build and for everyone. Nothing in the normal flow points at it or notifies about it. |
@@ -58,10 +58,11 @@ controls by their text, so each slice updates the steps it moves.
   invite link still opens in the running app. Android checked by hand.
   *(2026-12-29: built, in `app/ui/src/nav.rs`; the `web/e2e` part is done.
   **Owed: the check on a phone.**)*
-- [ ] **S2 · Header and edit sheet.** The shared header, ✎ and its sheet,
+- [x] **S2 · Header and edit screen.** 2026-12-29. The shared header, ✎ and its screen,
   the first icons, used by Me and the person page. The rest of both pages
   stays below it, unchanged. *Done when:* a rename and a photo change work
   from the same button on Me and on a contact.
+  *(`app/ui/src/profile.rs`, `icons.rs`; run in `web/e2e`, not on a phone.)*
 - [ ] **S3 · Contact subpages.** Conversations, Devices and the device page,
   Shared with friends, More. Lens tabs removed. *Done when:* every act on
   today's page is reachable, and a contact with a disavowed key shows the

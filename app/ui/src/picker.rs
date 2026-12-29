@@ -121,7 +121,7 @@ pub(crate) fn PeoplePicker(
                 }
                     .into_any();
             }
-            list.sort_by(|a, b| a.petname.to_lowercase().cmp(&b.petname.to_lowercase()));
+            list.sort_by_key(|contact| contact.petname.to_lowercase());
             let query = filter.get().trim().to_lowercase();
             list.retain(|contact| {
                 query.is_empty() || contact.petname.to_lowercase().contains(&query)

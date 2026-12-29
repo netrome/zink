@@ -119,7 +119,8 @@ class Browser:
     def click(self, label, selector="button"):
         clicked = self.js(
             "const hit = [...document.querySelectorAll(arguments[1])].reverse()"
-            ".find(e => e.innerText && e.innerText.trim() === arguments[0]);"
+            ".find(e => (e.innerText || '').trim() === arguments[0]"
+            " || e.getAttribute('aria-label') === arguments[0]);"
             "if (!hit) return false; hit.click(); return true;",
             label,
             selector,
@@ -141,6 +142,30 @@ class Browser:
         )
         if not filled:
             self.fail(f"has no input {placeholder!r}")
+
+    def pick_photo(self, colour):
+        """Choose a plain `colour` picture in the page's file input, and wait
+        for it to show."""
+        picked = self.js_async(
+            "const [colour, done] = arguments;"
+            "const input = document.querySelector('input[type=file]');"
+            "if (!input) return done(false);"
+            "const canvas = document.createElement('canvas');"
+            "canvas.width = canvas.height = 64;"
+            "const pen = canvas.getContext('2d');"
+            "pen.fillStyle = colour; pen.fillRect(0, 0, 64, 64);"
+            "canvas.toBlob(blob => {"
+            "  const files = new DataTransfer();"
+            "  files.items.add(new File([blob], 'photo.png', {type: 'image/png'}));"
+            "  input.files = files.files;"
+            "  input.dispatchEvent(new Event('change', {bubbles: true}));"
+            "  done(true);"
+            "});",
+            colour,
+        )
+        if not picked:
+            self.fail("has no file input")
+        self.wait_until("return !!document.querySelector('img.portrait')", "did not show the photo")
 
     def wait_until(self, script, what, seconds=30):
         deadline = time.time() + seconds
@@ -360,7 +385,7 @@ alice.js(
     "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
 )
 alice.wait_for("delete contact")
-alice.click("‹ back")
+alice.click("back")
 alice.wait_for("+ add contact")
 alice.back()
 alice.wait_for("+ new chat")
@@ -483,6 +508,53 @@ alice.wait_until(
 )
 print("ok: a contact deleted from their page")
 
+# When: alice edits bob's name and photo from his page
+alice.js(
+    "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
+)
+alice.wait_for("delete contact")
+alice.click("edit")
+alice.wait_for("only you see this")
+alice.fill("name", "robert")
+alice.pick_photo("teal")
+alice.click("save")
+
+# Then: his page has both, and still says what he calls himself
+alice.wait_for("calls themself “bob”")
+alice.wait_for("robert")
+alice.wait_until("return !!document.querySelector('img.portrait')", "lost bob's new photo")
+
+# When: she starts another edit and goes back instead
+alice.click("edit")
+alice.wait_for("only you see this")
+alice.fill("name", "bobby")
+alice.back()
+
+# Then: nothing changed, and back from his page is People
+alice.wait_for("delete contact")
+if "bobby" in alice.text():
+    alice.fail("saved an edit that was abandoned")
+alice.back()
+alice.wait_for("+ add contact")
+
+# When: she edits her own profile, from the same button
+alice.click("Me")
+alice.wait_for("your relays")
+alice.click("edit")
+alice.wait_for("your contacts see this")
+alice.fill("name", "alicia")
+alice.fill("phone, laptop", "tablet")
+alice.pick_photo("orange")
+alice.click("save")
+
+# Then: her page has all three, and her relays are as they were
+alice.wait_for("alicia")
+alice.wait_for("tablet")
+alice.wait_for(RELAY)
+alice.wait_for(CLOSED_RELAY)
+alice.wait_until("return !!document.querySelector('img.portrait')", "lost her new photo")
+print("ok: one edit button, for a contact and for herself")
+
 # Given: the app's service worker, holding a copy of every file in the bundle
 SHELL = "(await caches.keys()).filter(name => name.startsWith('zink-shell-'))"
 alice.wait_until_awaited(
@@ -521,7 +593,7 @@ for name, (old, new) in deploy.items():
         file.write(text.replace(old, new))
 alice.reload()
 alice.wait_for("+ new chat")
-# (Reloaded on People: it starts on Chats, at the first entry of its history.)
+# (Reloaded on Me: it starts on Chats, at the first entry of its history.)
 alice.wait_until("return history.state === '0'", "kept its place in history over a reload")
 first_launch = alice.js("return document.title")
 alice.wait_until_awaited(
