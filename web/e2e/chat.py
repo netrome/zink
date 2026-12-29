@@ -280,9 +280,23 @@ class Browser:
         self.wait_until("return window.copied !== null", "copied nothing")
         return self.js("return window.copied")
 
+    def must_take_taps(self, name):
+        """`click` goes straight to the button; a finger gets whatever lies
+        on top of it."""
+        missed = self.js(
+            "const button = document.querySelector(`button[aria-label=${arguments[0]}]`);"
+            "const { left, top, width, height } = button.getBoundingClientRect();"
+            "return [0.1, 0.5, 0.9].filter(part => !button.contains("
+            "document.elementFromPoint(left + width / 2, top + height * part)));",
+            name,
+        )
+        if missed:
+            self.fail(f"has something lying over its {name} button, at {missed} of its height")
+
     def open_settings(self):
         self.click("Me")
         self.wait_for("show my code")
+        self.must_take_taps("settings")
         self.click("settings")
         self.wait_for("your relays")
 
