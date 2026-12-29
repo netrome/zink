@@ -878,6 +878,19 @@ alice.wait_for(RELAY_NAME)
 alice.wait_for(CLOSED_RELAY_NAME)
 print("ok: one edit button, for a contact and for herself")
 
+# When: bob starts the app again and opens her page, which asks her device
+bob.reload()
+bob.wait_for("+ new chat")
+bob.click("People")
+bob.wait_for("+ add contact")
+bob.open_person("alice")
+
+# Then: it says what she calls herself now, under the name he has for her
+bob.wait_for("calls themself “alicia”")
+if bob.js("return document.querySelector('.profile h2').innerText") != "alice":
+    bob.fail("took her new name for his own name for her")
+print("ok: a contact's new name, heard from them")
+
 # When: she removes the relay that refuses everyone
 link_with_both = alice.invite_link()
 alice.open_settings()

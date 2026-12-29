@@ -106,6 +106,13 @@ impl RecordUpdate {
     }
 }
 
+/// What a device says of itself, verified: whose it is, and which one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SelfClaims {
+    pub name: Option<String>,
+    pub device_label: Option<String>,
+}
+
 /// Where a relay resolution's entries came from (who-is-this.md §7 + R5):
 /// the winning provenance class — one source per resolution, because each
 /// class is a single artifact (one override file, one learned answer, one
@@ -897,6 +904,31 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             return Err(Error::NoRelayUrl);
         }
         crate::adapters::iroh::validated_peer(key, relay_urls)
+    }
+
+    /// What a contact entry's device calls itself, and its device label:
+    /// the highest-revision claims among the stored record and what that
+    /// device has itself served us since. Resolved at read time like its
+    /// relays; the stored record stays as it was added. A third party's
+    /// copy is not consulted: its key list is unauthenticated, so a claim
+    /// in it can be signed by a key they slipped in.
+    pub async fn self_claims(&self, record: &ContactRecord) -> SelfClaims {
+        let mut served = match record.keys.first() {
+            Some(key) => self.state.learned(key).await,
+            None => Vec::new(),
+        };
+        served.retain(|entry| Some(&entry.responder) == record.keys.first());
+        let records = || std::iter::once(record).chain(served.iter().map(|entry| &entry.record));
+        let latest = |claim: fn(&ContactRecord) -> Option<(&str, u64)>| {
+            records()
+                .filter_map(claim)
+                .max_by_key(|(_, revision)| *revision)
+                .map(|(value, _)| value.to_string())
+        };
+        SelfClaims {
+            name: latest(ContactRecord::self_name_claim),
+            device_label: latest(ContactRecord::self_device_label_claim),
+        }
     }
 
     /// Resolve a key to the best-believed name (who-is-this.md §6):
@@ -2416,6 +2448,38 @@ mod tests {
         assert!(alice.resolve_contact("mårten laptop").await.is_ok());
 
         let _ = std::fs::remove_dir_all(temp_root("lostdevice"));
+    }
+
+    #[tokio::test]
+    async fn self_claims__should_follow_a_rename_only_the_device_itself_served() {
+        // Given: carol, added as "Carol"
+        let a = loop_client(&Loopback::new()).await.0;
+        let carol = DeviceKey::from_seed([25; 32]);
+        let friend = DeviceKey::from_seed([26; 32]);
+        let relays = || mailbox_only("cc@203.0.113.9:9");
+        let added = signed_record(&carol, "Carol", 1, relays());
+        a.add_contact(&added, None).await.expect("add");
+
+        // When: a friend serves a later name, then carol an older one,
+        // then carol a later one
+        let mut names = Vec::new();
+        for (responder, name, revision) in [
+            (&friend, "Mallory", 9),
+            (&carol, "Caro", 0),
+            (&carol, "Caroline", 2),
+        ] {
+            let served = signed_record(&carol, name, revision, relays());
+            a.state
+                .save_learned(&carol.public(), &responder.public(), &served, &[], 1)
+                .await
+                .expect("learn");
+            names.push(a.self_claims(&added).await.name);
+        }
+
+        // Then: only her own later one counts, and my name for her stands
+        let expected = ["Carol", "Carol", "Caroline"].map(|name| Some(name.to_string()));
+        assert_eq!(names, expected);
+        assert!(a.person_by_label("Carol").await.is_ok());
     }
 
     #[tokio::test]

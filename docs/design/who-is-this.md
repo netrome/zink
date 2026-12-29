@@ -205,6 +205,14 @@ class, latest-received within a class:
    better exists, which is precisely the one-way-add bootstrap where it's
    the whole point.
 
+A contact's **self-claimed name and device label** resolve at read time too
+(`Client::self_claims`): the highest revision among the contact-store record
+and the subject-served one. Never a contact-served record: its key list is
+unauthenticated, so whoever serves it could slip in a key and sign a name
+with that. My own name for them never moves; "calls themself" does. So a
+rename travels without a broadcast: whoever is in touch with them hears of
+it at the next subject-refresh.
+
 **Sealing keys never come from learned records** — only from the user-added
 contact-store record, until D3's mutual `same-person-as` links can evaluate
 key-set changes (the review note about contact identity keyed on

@@ -132,7 +132,8 @@ themself.**
   while the outbox owes that subject's relays — the sick case retries
   eagerly because it is the whole point. A heal while sick flushes the
   outbox at once, and §2's reconciliation retargets the debt in the same
-  pass.
+  pass. An ask that reached nobody is not the day's: the next may follow
+  after the same floor.
 - **Privacy: zero new surface.** The only party ever asked is the subject,
   about themself, on an authenticated channel they are using. Nothing is
   revealed to any third party — who-is-this.md §5's no-third-party stance

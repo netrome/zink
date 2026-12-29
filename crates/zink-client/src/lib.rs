@@ -43,8 +43,8 @@ pub use client::{
     FlushReport, FriendView, HistoryMessage, Inbox, LastMessage, LearnedName, LensConflict,
     LensOffer, MAX_MESSAGE_REQUESTS, Names, OUTBOX_GIVE_UP_MS, PersonEntry, PersonId, Reachable,
     Received, RecordMatch, RecordUpdate, RecvReport, RelayFailure, RelayHealth, RelayResolution,
-    RelaySource, RelayStatus, ReplyContacts, ResolvedName, SendReceipt, StagedSend, SubjectAsk,
-    WhoIsAnswer, WhoIsOutcome, is_op_frame, triage,
+    RelaySource, RelayStatus, ReplyContacts, ResolvedName, SelfClaims, SendReceipt, StagedSend,
+    SubjectAsk, WhoIsAnswer, WhoIsOutcome, is_op_frame, triage,
 };
 pub use error::Error;
 pub use presence::PresenceEvent;

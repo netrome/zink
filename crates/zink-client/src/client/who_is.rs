@@ -58,8 +58,9 @@ impl AskedOnce {
 /// "order-of-daily" (R6, relay-lifecycle.md §6).
 const REFRESH_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
 
-/// The eager floor while the outbox owes the subject's relays: every
-/// arrival may retry the ask, but never more often than this.
+/// The eager floor while the outbox owes the subject's relays, or while
+/// the last ask did not reach them: every arrival may retry the ask, but
+/// never more often than this.
 const REFRESH_SICK_FLOOR_MS: u64 = 5 * 60 * 1000;
 
 /// The subject-refresh rate limit (R6): a test-and-note ledger, in-memory
@@ -67,7 +68,12 @@ const REFRESH_SICK_FLOOR_MS: u64 = 5 * 60 * 1000;
 /// round trip on a channel that exists anyway and self-corrects. Timestamps
 /// come in as data (`now`), the transport-port rule applied to state.
 #[derive(Default)]
-pub(super) struct RefreshLedger(Mutex<BTreeMap<[u8; 32], u64>>);
+pub(super) struct RefreshLedger(Mutex<BTreeMap<[u8; 32], LastAsk>>);
+
+struct LastAsk {
+    at: u64,
+    reached: bool,
+}
 
 impl RefreshLedger {
     /// Atomic test-and-note: `true` = this caller asks now and the clock
@@ -75,21 +81,37 @@ impl RefreshLedger {
     /// subject currently owed) swaps the daily interval for the eager
     /// floor — the stale-relay case is the whole point.
     pub(super) fn due(&self, subject: &PublicKey, now: u64, sick: bool) -> bool {
-        let interval = if sick {
-            REFRESH_SICK_FLOOR_MS
-        } else {
-            REFRESH_INTERVAL_MS
-        };
-        // Same poisoning stance as `AskedOnce`: no invariant guarded, a
-        // lost note costs one duplicate ask.
-        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match last.get(&subject.0) {
-            Some(&at) if now.saturating_sub(at) < interval => false,
-            _ => {
-                last.insert(subject.0, now);
-                true
+        let mut asks = self.asks();
+        if let Some(last) = asks.get(&subject.0) {
+            let interval = if sick || !last.reached {
+                REFRESH_SICK_FLOOR_MS
+            } else {
+                REFRESH_INTERVAL_MS
+            };
+            if now.saturating_sub(last.at) < interval {
+                return false;
             }
         }
+        let ask = LastAsk {
+            at: now,
+            reached: true,
+        };
+        asks.insert(subject.0, ask);
+        true
+    }
+
+    /// The ask just granted did not reach them, so it does not count as
+    /// the day's: the next may follow after the floor.
+    pub(super) fn missed(&self, subject: &PublicKey) {
+        if let Some(last) = self.asks().get_mut(&subject.0) {
+            last.reached = false;
+        }
+    }
+
+    /// Same poisoning stance as `AskedOnce`: no invariant guarded, a lost
+    /// note costs one duplicate ask.
+    fn asks(&self) -> MutexGuard<'_, BTreeMap<[u8; 32], LastAsk>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -529,10 +551,11 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         if let Ok(routed) = self.peer_addr_for(subject, Some(record)).await {
             routes.push(routed);
         }
-        let mut healed = false;
+        let (mut healed, mut reached) = (false, false);
         for addr in routes {
             match net::connect_peer(&self.transport, &addr, SYNC_ALPN, timeout, &self.clock).await {
                 Ok(connection) => {
+                    reached = true;
                     healed = self.refresh_on(&connection, subject).await;
                     // Reached them — their answer (or decline) is final.
                     break;
@@ -541,6 +564,9 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                     tracing::debug!(%error, "refresh: route failed; trying the next")
                 }
             }
+        }
+        if !reached {
+            self.refreshed.missed(&subject);
         }
         if healed && sick {
             // Fresh relays with messages owed: retarget right now (R2)
@@ -621,6 +647,23 @@ mod tests {
         assert!(ledger.due(&subject, stamped + REFRESH_SICK_FLOOR_MS, true));
     }
 
+    #[test]
+    fn refresh_ledger__should_retry_a_missed_ask_after_the_floor() {
+        // Given
+        let ledger = RefreshLedger::default();
+        let subject = DeviceKey::from_seed([1; 32]).public();
+        assert!(ledger.due(&subject, 1_000, false));
+
+        // When
+        ledger.missed(&subject);
+
+        // Then: sooner than a day, and one that gets through is the day's
+        let retry = 1_000 + REFRESH_SICK_FLOOR_MS;
+        assert!(!ledger.due(&subject, retry - 1, false));
+        assert!(ledger.due(&subject, retry, false));
+        assert!(!ledger.due(&subject, retry + REFRESH_SICK_FLOOR_MS, false));
+    }
+
     #[tokio::test]
     async fn auto_refresh__should_heal_a_stale_record_over_a_live_channel() {
         // Given: bob holds anna under a stale record (dead relay); anna's
@@ -674,6 +717,50 @@ mod tests {
             b.relay_status(a.public_key()).await.expect("status").source,
             RelaySource::SubjectServed { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn refresh_contact__should_not_spend_the_day_on_a_contact_it_could_not_reach() {
+        // Given: anna, a contact by a code with no usable route, offline
+        let anna = DeviceKey::from_seed([43; 32]);
+        let (net, clock, wall) = (
+            TestTransport::new(),
+            TestClock::new(),
+            TestWallClock::new(1_000),
+        );
+        let b = Client::with_transport(
+            test_device(),
+            TestStore::new(),
+            ClientConfig::default(),
+            clock.clone(),
+            wall.clone(),
+            net.clone(),
+        )
+        .await;
+        let added = signed_record(&anna, "anna", 0, mailbox_only("aa@203.0.113.9:9"));
+        b.add_contact(&added, None).await.expect("add");
+        net.dial.hold(&anna.public());
+        let (healed, ()) = tokio::join!(b.refresh_contact(anna.public()), async {
+            clock.wait_for_sleepers(1).await;
+            clock.advance(WHO_IS_DIAL_CAP);
+        });
+        assert!(!healed);
+
+        // When: she is back, renamed, and her page is opened again soon after
+        let renamed = signed_record(&anna, "annika", 1, mailbox_only("aa@203.0.113.9:9"));
+        net.dial.connect(&anna.public()).reply(
+            SyncResponse::new(SyncResult::Known {
+                record: Box::new(renamed),
+                endorsements: vec![],
+            })
+            .to_bytes(),
+        );
+        wall.set_ms(1_000 + REFRESH_SICK_FLOOR_MS);
+        let healed = b.refresh_contact(anna.public()).await;
+
+        // Then
+        assert!(healed);
+        assert_eq!(b.self_claims(&added).await.name, Some("annika".to_string()));
     }
 
     #[tokio::test]

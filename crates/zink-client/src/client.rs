@@ -34,7 +34,7 @@ mod who_is;
 
 pub use contacts::{
     Contact, DeviceEvidence, Disavowal, FriendView, LearnedName, RecordMatch, RecordUpdate,
-    RelayHealth, RelayResolution, RelaySource, RelayStatus, ResolvedName,
+    RelayHealth, RelayResolution, RelaySource, RelayStatus, ResolvedName, SelfClaims,
 };
 pub use lens::{LensConflict, LensOffer, is_op_frame};
 

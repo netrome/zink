@@ -236,15 +236,17 @@ impl<E: Edge> Commands<E> {
                     for &key in &keys {
                         disavowals.extend(disavowal_lines(&client, key).await?);
                     }
+                    let mut self_name = None;
+                    for (_, record) in &person.members {
+                        if self_name.is_none() {
+                            self_name = client.self_claims(record).await.name;
+                        }
+                    }
                     rows.push(ContactRow {
                         id: person.id.to_string(),
                         petname: person.label.clone(),
                         hint: names.hint(person),
-                        self_name: person
-                            .members
-                            .iter()
-                            .find_map(|(_, record)| record.self_claimed_name())
-                            .map(str::to_string),
+                        self_name,
                         key: first.map(|key| key_dto(&key)).unwrap_or_default(),
                         keys: keys.iter().map(key_dto).collect(),
                         members: person.members.len(),
@@ -1722,10 +1724,11 @@ async fn device_card(
         .copied()
         .ok_or("stored record has no keys")?;
     let status = client.relay_status(key).await?;
+    let claims = client.self_claims(record).await;
     Ok(DeviceCard {
         petname: petname.to_string(),
-        device_label: record.self_device_label().map(str::to_string),
-        self_name: record.self_claimed_name().map(str::to_string),
+        device_label: claims.device_label,
+        self_name: claims.name,
         key: key_dto(&key),
         link: evidence_lines(client, key).await?,
         disavowals: disavowal_lines(client, key).await?,
