@@ -8,8 +8,12 @@
 
 Someone new to zink understands every control on a profile without reading a
 paragraph, and nothing an advanced user can do today is lost. Me and every
-contact are the same page. UI only: no change to the protocol, the client
-core, a command's wire shape, or what is stored.
+contact are the same page. Moving around works as on any phone app: back goes
+back, and a tapped notification opens its conversation.
+
+No change to the protocol, the client core or what is stored. S1–S4 and S7
+are UI only; S5 adds a command that reads the logs, and S6 passes a
+conversation id along with a notification.
 
 ## The page
 
@@ -39,6 +43,9 @@ core, a command's wire shape, or what is stored.
 | QR | Its own screen, on Me only: the code, copy invite link, copy code. The raw text is not printed. Opening it saves nothing. |
 | Saving | Each edit saves where it is made. The "save & show my code" button goes, and a relay is saved when it is added or removed. `set_profile` takes name and relays together, so each sheet sends the stored value for the part it does not edit. |
 | What stays on the front | Whatever needs a decision or attention: disavowal warnings, a sibling's conflicting rename, no home relay, a stranger's add / ignore / ask. Moving a warning one tap down would hide it. |
+| Back | The app writes browser history as it navigates, and the system back button follows it. Tauri's Android shell already sends back to the webview's history; today there is none, so back leaves the app. From a subpage back goes to its parent, from a chat, People or Me to Chats, from Chats out of the app. The on-screen ‹ does the same thing. |
+| Under the hood | A *Diagnostics* page, last in ⚙, in every build and for everyone. Nothing in the normal flow points at it or notifies about it. |
+| Wake notification | Removed. It appears in debug builds only; the same line is already written to `kotlin-diag.log`, which Diagnostics shows. |
 | Icons | A few inline SVGs in one module, no dependency. Every icon-only button has an accessible name. Destructive and unusual acts keep their words. |
 
 ## Slices
@@ -46,35 +53,54 @@ core, a command's wire shape, or what is stored.
 Each ends with the app runnable and `web/e2e` green. The e2e script finds
 controls by their text, so each slice updates the steps it moves.
 
-- [ ] **S1 · Header and edit sheet.** The shared header, ✎ and its sheet,
+- [ ] **S1 · Back.** Navigation writes history; back and ‹ follow it.
+  *Done when:* `web/e2e` goes back from a chat and from a contact, and an
+  invite link still opens in the running app. Android checked by hand.
+- [ ] **S2 · Header and edit sheet.** The shared header, ✎ and its sheet,
   the first icons, used by Me and the person page. The rest of both pages
   stays below it, unchanged. *Done when:* a rename and a photo change work
   from the same button on Me and on a contact.
-- [ ] **S2 · Contact subpages.** Conversations, Devices and the device page,
-  Shared with friends, More. Lens tabs removed. Back goes up one level.
-  *Done when:* every act on today's page is reachable, and a contact with a
-  disavowed key shows the warning on the front.
-- [ ] **S3 · Me: settings, devices, QR.** The ⚙ page, Me's Devices page and
+- [ ] **S3 · Contact subpages.** Conversations, Devices and the device page,
+  Shared with friends, More. Lens tabs removed. *Done when:* every act on
+  today's page is reachable, and a contact with a disavowed key shows the
+  warning on the front.
+- [ ] **S4 · Me: settings, devices, QR.** The ⚙ page, Me's Devices page and
   the QR screen; edits save where they are made. *Done when:* adding a relay
   by typing and by scanning, and linking a device, work from their new homes.
-- [ ] **S4 · Copy and polish.** Cut explanatory text that the layout now
+- [ ] **S5 · Diagnostics.** App version, this device's key, relays in full,
+  recent wakes, and the tail of the log with a copy button. Removes the wake
+  notification and its channel. *Done when:* a wake on the phone posts only
+  the message, and its timings are on the page.
+- [ ] **S6 · Notification opens its chat.** The conversation id travels with
+  the notification through all three places that post one: the push wake
+  (Kotlin), the running app (Tauri's plugin) and the browser (service
+  worker). Back from there goes to Chats. *Done when:* a tap lands in the
+  right chat with the app closed, in the background, and in a browser tab.
+- [ ] **S7 · Copy and polish.** Cut explanatory text that the layout now
   carries, icons for the tab bar and remaining plain actions, and the
   merge dropdown that is unreadable in dark mode. ui-design-system.md §1–§3
-  rewritten to match.
+  and push-wake.md rewritten to match.
 
 ## To settle while building
 
-- **The system back button.** Nothing in the app handles Android's or the
-  browser's back today. Subpages make that matter more. S2 checks what it
-  does now and makes it go up one level if that is small; otherwise it
-  becomes a follow-up.
+- **A tap that starts the app (S6).** The chat has to open once the UI is
+  up, so the id must wait somewhere until the UI asks for it. The wake's
+  notifications also share one pending intent today (request code 0); each
+  needs its own, or a tap opens the wrong chat.
+- **What the log contains (S5).** Read through what is logged before adding
+  the copy button: keys and relay addresses are expected and the page should
+  say so, message text must not be there.
+- **The browser (S5)** writes no log file, so its page shows only the rest.
 
 ## Non-goals
 
 - Showing a contact's QR.
-- The chat screen, beyond the icons in S4.
+- The chat screen, beyond the icons in S7.
 - Status for my own relays (reachable or not): there is no command for it.
-- Any new setting or capability.
+- Notification taps on the desktop: Tauri's plugin does not report them.
+- Scrolling to the exact message; the tap opens the conversation.
+- Sending diagnostics anywhere. The page shows and copies, nothing more.
+- Any new setting.
 
 ## Follow-ups (not this project)
 
