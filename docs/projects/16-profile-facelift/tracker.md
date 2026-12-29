@@ -90,11 +90,17 @@ controls by their text, so each slice updates the steps it moves.
   No log call writes message text; contacts' names, keys and addresses are
   in it, and the page says so. Run in `web/e2e`, where there is no log or
   wake to show; reading those is unit-tested.)*
-- [ ] **S6 · Notification opens its chat.** The conversation id travels with
+- [ ] **S6 · Notification opens its chat.** 2026-12-29: built; **owed: taps on
+  a phone**, and a real one in a browser. The conversation id travels with
   the notification through all three places that post one: the push wake
   (Kotlin), the running app (Tauri's plugin) and the browser (service
   worker). Back from there goes to Chats. *Done when:* a tap lands in the
   right chat with the app closed, in the background, and in a browser tab.
+  *(On Android `Notifications.kt` posts every notification, the running
+  app's too: Tauri's plugin drops a notification's data before the tap. In
+  `web/e2e` the service worker's tap handler is run on a real notification,
+  since a driver cannot tap one. The wake that could not fetch its mail
+  knows no chat, and opens the app.)*
   **Then one session on a phone** for everything owed: back (S1), the camera
   scan and the clipboard (S4), a wake (S5), notification taps (S6).
 - [ ] **S7 · What a friend says.** From a contact's *Shared with friends*,
@@ -109,13 +115,6 @@ controls by their text, so each slice updates the steps it moves.
   unreadable merge dropdown: `color-scheme`, set in S3; to be confirmed on
   the desktop app, where it was seen.) ui-design-system.md §1–§3
   and push-wake.md rewritten to match.
-
-## To settle while building
-
-- **A tap that starts the app (S6).** The chat has to open once the UI is
-  up, so the id must wait somewhere until the UI asks for it. The wake's
-  notifications also share one pending intent today (request code 0); each
-  needs its own, or a tap opens the wrong chat.
 
 ## Non-goals
 

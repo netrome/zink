@@ -16,7 +16,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Notification, NotificationPermission};
-use zink_app_commands::{Commands, Emit, Locate, Notify};
+use zink_app_commands::{Commands, Emit, Locate, Notice, Notify};
 use zink_app_dto::{Diagnostics, is_contact_code};
 use zink_client::browser_keystore::{self, Persistence};
 
@@ -36,6 +36,8 @@ thread_local! {
     static ON_NEW_MESSAGES: RefCell<Vec<Handler>> = RefCell::default();
     /// What the UI registered for `presence`.
     static ON_PRESENCE: RefCell<Vec<Handler>> = RefCell::default();
+    /// The conversation of a tapped notification, until the UI takes it.
+    static TAPPED_CHAT: RefCell<Option<String>> = RefCell::default();
 }
 
 /// The page's side of the service worker, which keeps the app startable
@@ -46,7 +48,8 @@ mod boot {
     #[wasm_bindgen(module = "/src/web/boot.js")]
     extern "C" {
         pub async fn use_latest_version();
-        pub fn notify(title: &str, body: &str) -> js_sys::Promise;
+        pub fn notify(title: &str, body: &str, chat: &str) -> js_sys::Promise;
+        pub fn on_chat_tapped(handler: &js_sys::Function);
     }
 }
 
@@ -70,25 +73,40 @@ pub async fn dispatch(command: &str, args: serde_json::Value) -> Result<serde_js
     if command == "read_diagnostics" {
         return serde_json::to_value(Diagnostics::default()).map_err(|e| e.to_string());
     }
+    if command == "take_tapped_chat" {
+        let chat = TAPPED_CHAT.take().or_else(|| take_fragment(chat_in));
+        return serde_json::to_value(chat).map_err(|e| e.to_string());
+    }
     let commands = COMMANDS.with(Rc::clone);
     commands.dispatch(command, args).await
 }
 
 /// The code of the invite link this page was opened by, if it was
-/// (`https://<app>/#ZINK:…`, `crate::invite`). Taking it clears it from
+/// (`https://<app>/#ZINK:…`, `crate::invite`).
+pub fn take_invite() -> Option<String> {
+    take_fragment(invite_in)
+}
+
+/// What `read` finds in the address's fragment. Taking it clears it from
 /// the address bar: the link has done its work, and should not do it again
 /// on a reload or travel on in a copied address.
-pub fn take_invite() -> Option<String> {
+fn take_fragment(read: fn(&str) -> Option<String>) -> Option<String> {
     let window = web_sys::window()?;
     let location = window.location();
-    let code = invite_in(&location.hash().ok()?)?;
+    let found = read(&location.hash().ok()?)?;
     let here = format!("{}{}", location.pathname().ok()?, location.search().ok()?);
     if let Ok(history) = window.history() {
         // The entry keeps its state: that is its place in `crate::nav`.
         let state = history.state().unwrap_or(JsValue::NULL);
         let _ = history.replace_state_with_url(&state, "", Some(&here));
     }
-    Some(code)
+    Some(found)
+}
+
+/// The conversation id in an address's fragment (`#CHAT:<hex>`): how the
+/// service worker opens the app on a chat (`app/web/sw.js`).
+fn chat_in(fragment: &str) -> Option<String> {
+    fragment.strip_prefix("#CHAT:").map(str::to_string)
 }
 
 /// The person's code in an address's fragment, if that is what it holds.
@@ -108,6 +126,16 @@ pub fn on_new_messages(handler: impl FnMut(JsValue) + 'static) {
 /// Call `handler` whenever a contact comes online or goes.
 pub fn on_presence(handler: impl FnMut(JsValue) + 'static) {
     ON_PRESENCE.with(|handlers| handlers.borrow_mut().push(Rc::new(RefCell::new(handler))));
+}
+
+/// Call `handler` whenever a notification about a chat is tapped.
+pub fn on_chat_tapped(mut handler: impl FnMut(JsValue) + 'static) {
+    let tapped: Closure<dyn FnMut(String)> = Closure::new(move |chat| {
+        TAPPED_CHAT.replace(Some(chat));
+        handler(JsValue::NULL);
+    });
+    boot::on_chat_tapped(tapped.as_ref().unchecked_ref());
+    tapped.forget(); // lives as long as the page
 }
 
 /// What the shared commands need from a browser tab. Holds nothing: the
@@ -140,13 +168,13 @@ impl Notify for WebEdge {
             .is_some_and(|document| document.has_focus().unwrap_or(false))
     }
 
-    fn notify(&self, title: String, body: String) {
+    fn notify(&self, notice: Notice) {
         if Notification::permission() != NotificationPermission::Granted {
             return;
         }
         // Best-effort, like the port: the script logs a failure and the
         // promise it returns is let go.
-        let _ = boot::notify(&title, &body);
+        let _ = boot::notify(&notice.title, &notice.body, &notice.conversation);
     }
 }
 

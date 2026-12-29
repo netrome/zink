@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use tauri::{AppHandle, Emitter, Manager, State};
-use zink_app_commands::{Commands, Emit, Locate, Notify};
+use zink_app_commands::{Commands, Emit, Locate, Notice, Notify};
 use zink_app_dto::{
     AddPreview, AppState, Conversation, ConversationMembers, Diagnostics, Inbox, Key,
     MailboxAnswers, Message, OutgoingImage, PersonPage, PersonRef, QrPayload, RecordPreview,
@@ -16,6 +16,8 @@ use zink_app_dto::{
 };
 
 mod diagnostics;
+#[cfg(target_os = "android")]
+mod notifications;
 #[cfg(target_os = "android")]
 mod wake;
 
@@ -33,6 +35,20 @@ struct Process {
 }
 
 static PROCESS: OnceLock<Process> = OnceLock::new();
+
+/// The conversation of a tapped notification, until the UI takes it: the
+/// tap may be what starts the app.
+static TAPPED_CHAT: Mutex<Option<String>> = Mutex::new(None);
+
+/// A notification about `conversation` was tapped. Android only: the
+/// desktop's plugin does not report taps.
+#[cfg(target_os = "android")]
+fn chat_tapped(conversation: String) {
+    *TAPPED_CHAT.lock().expect("tapped chat lock") = Some(conversation);
+    if let Some(app) = PROCESS.get().and_then(|process| process.edge.0.app.get()) {
+        let _ = app.emit("chat-tapped", ());
+    }
+}
 
 /// The process's command layer, created on first call. `data_dir` is the
 /// app data dir; both starters resolve the same one.
@@ -61,9 +77,9 @@ struct EdgeState {
     data_dir: PathBuf,
     /// The Tauri app, once it has started in this process.
     app: OnceLock<AppHandle>,
-    /// Notifications raised while no app was there to show them, as
-    /// (title, body). A push wake hands them to Kotlin to post.
-    unshown: Mutex<Vec<(String, String)>>,
+    /// Notifications raised while no app was there to show them. A push
+    /// wake hands them to Kotlin to post.
+    unshown: Mutex<Vec<Notice>>,
 }
 
 impl AppEdge {
@@ -71,12 +87,12 @@ impl AppEdge {
     /// here on, starting with any notification nothing has shown yet.
     fn attach(&self, app: AppHandle) {
         let _ = self.0.app.set(app);
-        for (title, body) in self.take_unshown() {
-            self.notify(title, body);
+        for notice in self.take_unshown() {
+            self.notify(notice);
         }
     }
 
-    fn take_unshown(&self) -> Vec<(String, String)> {
+    fn take_unshown(&self) -> Vec<Notice> {
         std::mem::take(&mut *self.0.unshown.lock().expect("unshown lock"))
     }
 }
@@ -105,18 +121,25 @@ impl Notify for AppEdge {
             .unwrap_or(false)
     }
 
-    fn notify(&self, title: String, body: String) {
+    fn notify(&self, notice: Notice) {
         let Some(app) = self.0.app.get() else {
-            self.0
-                .unshown
-                .lock()
-                .expect("unshown lock")
-                .push((title, body));
+            self.0.unshown.lock().expect("unshown lock").push(notice);
             return;
         };
-        use tauri_plugin_notification::NotificationExt;
-        let _ = app.notification().builder().title(title).body(body).show();
+        show(app, notice);
     }
+}
+
+#[cfg(target_os = "android")]
+fn show(_app: &AppHandle, notice: Notice) {
+    notifications::post(&notice);
+}
+
+#[cfg(not(target_os = "android"))]
+fn show(app: &AppHandle, notice: Notice) {
+    use tauri_plugin_notification::NotificationExt;
+    let Notice { title, body, .. } = notice;
+    let _ = app.notification().builder().title(title).body(body).show();
 }
 
 impl Locate for AppEdge {
@@ -447,6 +470,12 @@ async fn unknown_members(
     commands.unknown_members(conversation).await
 }
 
+/// The conversation whose notification was tapped, once.
+#[tauri::command]
+fn take_tapped_chat() -> Option<String> {
+    TAPPED_CHAT.lock().expect("tapped chat lock").take()
+}
+
 /// Not a shared command: the log and the wakes are this shell's own files.
 #[tauri::command]
 async fn read_diagnostics(app: AppHandle) -> Result<Diagnostics, String> {
@@ -619,7 +648,8 @@ pub fn run() {
             repudiate_key,
             unrecognize_device,
             dismiss,
-            read_diagnostics
+            read_diagnostics,
+            take_tapped_chat
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application")

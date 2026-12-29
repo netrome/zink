@@ -181,7 +181,8 @@ structurally).
 **Back** goes one level up, whichever button asks: the one on screen, the
 browser's, or Android's. Chats is the bottom; a chat, a draft, People and Me
 sit directly on it, wherever they were opened from; a person page sits on the
-screen that opened it. A reload starts on Chats. Each screen is an entry in
+screen that opened it. A reload starts on Chats. A tapped notification opens
+its chat, with Chats behind it. Each screen is an entry in
 the browser's session history, which is what the system buttons follow
 (`app/ui/src/nav.rs`).
 

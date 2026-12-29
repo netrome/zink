@@ -55,12 +55,20 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// A tapped notification brings the app forward, or opens it.
+// A tapped notification brings the app forward, or opens it, on the chat it
+// is about. A page that was open when this worker first installed is not yet
+// "controlled" by it, and is the running app all the same.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const chat = event.notification.data?.chat;
   event.waitUntil(
-    self.clients.matchAll({ type: "window" }).then((windows) => {
-      return windows.length > 0 ? windows[0].focus() : self.clients.openWindow(self.registration.scope);
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      if (windows.length === 0) {
+        // Read by the page at its start (app/ui/src/web.rs).
+        return self.clients.openWindow(self.registration.scope + (chat ? "#CHAT:" + chat : ""));
+      }
+      for (const window of windows) window.postMessage({ chat });
+      return windows[0].focus();
     }),
   );
 });

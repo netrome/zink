@@ -28,15 +28,31 @@ export async function use_latest_version() {
   }
 }
 
-// Show a notification. Through the service worker where there is one:
-// Android Chrome refuses notifications a page creates itself.
-export async function notify(title, body) {
+// What to do with the chat of a tapped notification.
+let chat_tapped = () => {};
+
+export function on_chat_tapped(handler) {
+  chat_tapped = handler;
+  // From the service worker, which is told of the tap.
+  navigator.serviceWorker?.addEventListener("message", (event) => {
+    if (event.data?.chat) handler(event.data.chat);
+  });
+}
+
+// Show a notification about a message in `chat`. Through the service
+// worker where there is one: Android Chrome refuses notifications a page
+// creates itself.
+export async function notify(title, body, chat) {
   try {
+    const options = { body, data: { chat } };
     if ("serviceWorker" in navigator) {
       const registration = await navigator.serviceWorker.getRegistration();
-      if (registration) return await registration.showNotification(title, { body });
+      if (registration) return await registration.showNotification(title, options);
     }
-    new Notification(title, { body });
+    new Notification(title, options).onclick = () => {
+      window.focus();
+      chat_tapped(chat);
+    };
   } catch (error) {
     console.warn("zink: notification not shown:", error);
   }

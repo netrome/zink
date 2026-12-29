@@ -488,6 +488,71 @@ bob.wait_for("your contacts see no dot for you")
 alice.wait_until(BOB_ONLINE.replace("return ", "return !"), "kept showing bob as online", seconds=10)
 print("ok: an online marker, shown and withdrawn")
 
+# Given: alice on People, looking at some other window
+alice.allow_notifications()
+alice.click("People")
+alice.wait_for("+ add contact")
+alice.js("document.hasFocus = () => false")
+
+# When: bob writes, and she taps the notification. (No driver can tap one,
+# so the worker's own handler is run here, on the notification it shows.)
+bob.click("Chats")
+bob.wait_for("+ new chat")
+bob.js("document.querySelector('.row').click()")
+bob.wait_for("‹ chats")
+bob.fill("message", "look at this one")
+bob.click("send")
+NOTIFICATIONS = "(await (await navigator.serviceWorker.getRegistration()).getNotifications())"
+alice.wait_until_awaited(
+    f"{NOTIFICATIONS}.some(n => n.body === 'look at this one')", "was not notified of a message"
+)
+TAP = """(async (open_windows) => {
+  const did = { opened: null, focused: false };
+  const window_ = {
+    postMessage: data => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data })),
+    focus: async () => { did.focused = true; },
+  };
+  const handlers = {};
+  const worker = {
+    addEventListener: (name, handler) => { handlers[name] = handler; },
+    registration: { scope: location.href },
+    clients: {
+      matchAll: async () => open_windows ? [window_] : [],
+      openWindow: async url => { did.opened = url; },
+    },
+  };
+  new Function("self", await (await fetch("sw.js")).text())(worker);
+  const [notification] = NOTIFICATIONS.filter(n => n.body === "look at this one");
+  let done;
+  handlers.notificationclick({
+    notification: { data: notification.data, close: () => {} },
+    waitUntil: promise => { done = promise; },
+  });
+  await done;
+  return did;
+})""".replace("NOTIFICATIONS", NOTIFICATIONS)
+started_at = alice.awaited(f"{TAP}(false)")["opened"]
+if not alice.awaited(f"{TAP}(true)")["focused"]:
+    alice.fail("a tap did not bring the app forward")
+
+# Then: she is in that chat, and back leads to Chats
+alice.wait_for("look at this one")
+alice.wait_for("hi alice, got it")
+alice.back()
+alice.wait_for("+ new chat")
+
+# When: a tap starts the app instead
+alice.js("location.href = 'about:blank'")
+webdriver("POST", f"/session/{alice.session}/url", {"url": started_at})
+
+# Then: it starts in that chat, with Chats behind it
+alice.wait_for("hi alice, got it")
+alice.address_must_be_bare()
+alice.back()
+alice.wait_for("+ new chat")
+alice.js("(async () => { for (const n of " + NOTIFICATIONS + ") n.close(); })()")
+print("ok: a tapped notification opens its chat, in the running app and at its start")
+
 # Given: alice's invite link, as her own page shows it
 alice_link = alice.invite_link()
 if alice_link != APP + "#" + alice_code:
@@ -895,7 +960,7 @@ if ticked != ["the name “robert”:true", "your photo of them:false"]:
 alice.back()
 alice.wait_for("conversations")
 alice.click("conversations")
-alice.wait_for("hi alice, got it")
+alice.wait_for("look at this one")
 alice.js("document.querySelector('.row').click()")
 
 # Then: back from it is Chats, wherever it was opened
@@ -919,7 +984,7 @@ alice.allow_notifications()
 boot = glob.glob(os.path.join(APP_DIR, "pkg/snippets/*/src/web/boot.js"))[0]
 boot = os.path.relpath(boot, APP_DIR)
 shown = alice.awaited(
-    f"(await (await import('./{boot}')).notify('bob', 'a new message'),"
+    f"(await (await import('./{boot}')).notify('bob', 'a new message', 'ab12'),"
     " (await (await navigator.serviceWorker.getRegistration()).getNotifications())"
     ".map(n => n.title + ': ' + n.body))"
 )
@@ -970,7 +1035,7 @@ alice.reload()
 
 # Then: the app starts from its own copy, with her chat in it
 alice.wait_for("+ new chat")
-alice.wait_for("hi alice, got it")
+alice.wait_for("look at this one")
 print("ok: the app started with its host gone")
 
 # And: a second tab on the same profile refuses to run

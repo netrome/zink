@@ -277,6 +277,33 @@ fn App() -> impl IntoView {
         });
     });
 
+    // A tapped notification opens its chat. The shell holds on to which one
+    // until asked, because the tap may be what started the app.
+    let open_tapped = move || {
+        spawn_local(async move {
+            let Ok(Some(id)) =
+                invoke::invoke::<Option<String>>("take_tapped_chat", &NoArgs {}).await
+            else {
+                return;
+            };
+            match invoke::invoke::<Inbox>("conversations", &NoArgs {}).await {
+                Ok(inbox) => {
+                    let mut chats = inbox.conversations.into_iter().chain(inbox.requests);
+                    // Not among them (a request past the cap): stay put.
+                    if let Some(chat) = chats.find(|chat| chat.id == id) {
+                        nav.open(View::Chat {
+                            id,
+                            label: chat.label,
+                        });
+                    }
+                }
+                Err(e) => err(e),
+            }
+        })
+    };
+    invoke::on_event("chat-tapped", move |_| open_tapped());
+    open_tapped();
+
     let open_chat = move |id: String, label: String| nav.open(View::Chat { id, label });
     let start_draft = move |to: Vec<PersonRef>| nav.open(View::Draft { to });
     let open_person = move |id: String| nav.open(View::Person { id });

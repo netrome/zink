@@ -75,6 +75,7 @@ pub fn on_event(event: &'static str, f: impl FnMut(JsValue) + 'static) {
     match event {
         "new-messages" => crate::web::on_new_messages(f),
         "presence" => crate::web::on_presence(f),
+        "chat-tapped" => crate::web::on_chat_tapped(f),
         unknown => debug_assert!(false, "no such event: {unknown}"),
     }
 }

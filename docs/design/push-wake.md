@@ -129,6 +129,12 @@ Every wake's outcome and timings are recorded on the device
 (`Diag.kt`) and listed on the app's Diagnostics page. A wake posts no
 notification about itself.
 
+**One poster, one tap.** `Notifications.kt` posts for the wake and for the
+running app, so both look alike and carry the conversation's id. The tapped
+id waits in the shell until the UI takes it (`take_tapped_chat`), because the
+tap may be what starts the app. The browser does the same with its service
+worker: a message to the open page, or a `#CHAT:` fragment for a new one.
+
 Measured (one phone, debug build, unplugged): a cold wake after a reboot
 took 0.6 s from push to process, and an empty drain 0.2 s. ⚠️ Not yet
 measured: an hour or more of Doze, mobile data, a release build.

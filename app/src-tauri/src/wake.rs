@@ -17,6 +17,8 @@ use jni::JNIEnv;
 use jni::objects::{JObject, JString};
 use jni::sys::jstring;
 
+use zink_app_commands::Notice;
+
 use crate::Shared;
 
 /// How long a wake may spend opening the client and draining before it
@@ -55,9 +57,9 @@ struct WakeReport {
     outcome: Result<usize, String>,
     /// Whether the Tauri app was already running in this process.
     app_running: bool,
-    /// Notifications for Kotlin to post, as (title, body). Empty when the
+    /// Notifications for Kotlin to post. Empty when the
     /// app is running: it shows its own.
-    notifications: Vec<(String, String)>,
+    notifications: Vec<Notice>,
 }
 
 impl WakeReport {
@@ -73,7 +75,13 @@ impl WakeReport {
         let notifications: Vec<_> = self
             .notifications
             .iter()
-            .map(|(title, body)| serde_json::json!({ "title": title, "body": body }))
+            .map(|notice| {
+                serde_json::json!({
+                    "title": notice.title,
+                    "body": notice.body,
+                    "conversation": notice.conversation,
+                })
+            })
             .collect();
         serde_json::json!({
             "received": self.outcome.as_ref().ok(),

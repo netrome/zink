@@ -47,7 +47,16 @@ pub trait Notify: Send + Sync + 'static {
     /// would only be noise.
     fn watching(&self) -> bool;
     /// Best-effort: a notification that cannot be shown is dropped.
-    fn notify(&self, title: String, body: String);
+    fn notify(&self, notice: Notice);
+}
+
+/// A local notification about one message.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub title: String,
+    pub body: String,
+    /// The conversation it is in, hex: what a tap opens.
+    pub conversation: String,
 }
 
 /// Where this install keeps its device key: what `Client::open_or_create`
@@ -1481,7 +1490,11 @@ async fn notify_arrivals(
             Some(name) => format!("{name} — {sender}"),
             None => sender,
         };
-        edge.notify(title, preview);
+        edge.notify(Notice {
+            title,
+            body: preview,
+            conversation: hex::encode(&conversation.0),
+        });
     }
 }
 
@@ -2125,7 +2138,7 @@ mod tests {
         fn watching(&self) -> bool {
             true
         }
-        fn notify(&self, _title: String, _body: String) {}
+        fn notify(&self, _notice: Notice) {}
     }
 
     impl Locate for TestEdge {
