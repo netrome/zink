@@ -193,7 +193,7 @@ The drill, end to end — every step an existing primitive plus §3/§4:
   vouched, the photo he chose to share), never "what Bob sees" —
   unshared petnames and unshared photos stay private; and lenses are
   display-only — addressing always resolves through *your* store, and a
-  friend's shared photo renders only inside the through-friends rows,
+  friend's shared photo renders only on that friend's own page,
   never replacing your override or the subject's self-claim as the page
   face. The share is an explicit toggle beside the vouch: withdrawn with
   the local photo it publishes, voided by a higher-revision `Negative`

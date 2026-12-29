@@ -2,6 +2,7 @@
 //! ui-design-system.md §1): the front is who they are to me and whatever
 //! needs my attention. The rest is one tap down, in `sections`.
 
+mod friends;
 mod sections;
 mod stranger;
 
@@ -18,6 +19,7 @@ use crate::nav::{View, Whom};
 use crate::profile::ProfileHeader;
 use crate::widgets::LinkRow;
 use crate::{avatar_data_url, invoke};
+pub(crate) use friends::Friend;
 pub(crate) use sections::SectionView;
 use stranger::StrangerActs;
 
@@ -40,6 +42,10 @@ pub(crate) enum Section {
     Device(Key),
     /// What I tell friends about them, and what friends tell me.
     Friends,
+    /// What one friend says about them.
+    Friend(Friend),
+    /// Choosing one to ask.
+    AskFriend,
     More,
 }
 

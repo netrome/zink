@@ -200,7 +200,10 @@ Everything else is one tap down, a page each: conversations, devices (a page
 per device: fingerprint, link evidence, relays, "this key isn't them
 anymore"), shared with friends (both directions), and more (merge, delete).
 The three layers of §1 stay apart by place: my lens is the front, their claim
-the line under the name and the device pages, friends' views their own page.
+the line under the name and the device pages, friends' views a page
+per friend: the name and photo that friend shares, marked as their words,
+with my own name beside them. Any contact can be picked and asked there;
+only they are dialled, and the page says they will know.
 A warning never moves off the front.
 
 **Me is the same page, with my code where a contact has message**

@@ -1,20 +1,17 @@
 //! The pages under a person's page.
 
-use std::collections::HashMap;
-
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use serde::de::IgnoredAny;
-use zink_app_dto::{
-    Conversation, DeviceCard, FriendLens, Key, PersonInfo, PersonPage, PersonRef, WhoIsReport,
-};
+use zink_app_dto::{Conversation, DeviceCard, PersonInfo, PersonPage, PersonRef};
 
+use super::friends::{AskFriend, FriendSays, Heard};
 use super::{ByKey, Loaded, PageTarget, Section, Shell, device_name};
 use crate::chats::ConversationRow;
+use crate::invoke;
 use crate::nav::View;
 use crate::widgets::{ConfirmButton, LinkRow, Tick, TopBar, short_key};
-use crate::{image, invoke};
 
 #[component]
 pub(crate) fn SectionView(of: PageTarget, section: Section, shell: Shell) -> impl IntoView {
@@ -38,6 +35,8 @@ pub(crate) fn SectionView(of: PageTarget, section: Section, shell: Shell) -> imp
                     "what friends say".to_string()
                 }
                 (Section::Friends, Some(_)) => "shared with friends".to_string(),
+                (Section::Friend(friend), _) => friend.title(),
+                (Section::AskFriend, _) => "ask a friend".to_string(),
                 (Section::More, _) => "more".to_string(),
                 (Section::Device(_) | Section::Friends, None) => String::new(),
             })
@@ -87,6 +86,15 @@ pub(crate) fn SectionView(of: PageTarget, section: Section, shell: Shell) -> imp
                                 <Heard page=page loaded=loaded />
                             }
                                 .into_any()
+                        }
+                        Section::Friend(friend) => {
+                            view! {
+                                <FriendSays friend=friend.clone() page=page loaded=loaded />
+                            }
+                                .into_any()
+                        }
+                        Section::AskFriend => {
+                            view! { <AskFriend page=page loaded=loaded /> }.into_any()
                         }
                         Section::More => {
                             page.person
@@ -398,118 +406,6 @@ fn Told(page: PersonPage, loaded: Loaded) -> impl IntoView {
                     />
                 }
             })}
-    }
-}
-
-/// What each friend tells me: what they chose to share, never their
-/// private petname (web-of-trust.md §6). Display only — none of it changes
-/// who anyone is to me.
-#[component]
-fn Heard(page: PersonPage, loaded: Loaded) -> impl IntoView {
-    let shell = loaded.shell;
-    let keys: Vec<Key> = page.devices.iter().map(|card| card.key.clone()).collect();
-    let keys = StoredValue::new(keys);
-
-    // Friends' shared photos (S5), fetched per friend.
-    let photos = RwSignal::new(HashMap::<Key, String>::new());
-    for friend in &page.friends {
-        let (Some(subject), friend) = (friend.avatar_of.clone(), friend.key.clone()) else {
-            continue;
-        };
-        spawn_local(async move {
-            #[derive(Serialize)]
-            struct Args<'a> {
-                subject: &'a str,
-                friend: &'a str,
-            }
-            let args = Args {
-                subject: subject.as_str(),
-                friend: friend.as_str(),
-            };
-            if let Ok(Some(b64)) = invoke::invoke::<Option<String>>("friend_avatar", &args).await {
-                // The page may be gone by now, and its signals with it.
-                let _ = photos.try_update(|photos| photos.insert(friend, image::data_url(&b64)));
-            }
-        });
-    }
-
-    // The per-friend scoped ask (S3): dials exactly this friend — they
-    // learn you asked; nobody else does.
-    let ask = move |friend: Key, name: String| {
-        spawn_local(async move {
-            #[derive(Serialize)]
-            struct Args<'a> {
-                keys: Vec<Key>,
-                friend: &'a str,
-            }
-            let args = Args {
-                keys: keys.get_value(),
-                friend: friend.as_str(),
-            };
-            match invoke::invoke::<WhoIsReport>("ask_friend", &args).await {
-                Ok(report) if report.asked == 0 => {
-                    return shell
-                        .err
-                        .run((format!("{name} is not reachable right now"),));
-                }
-                Ok(report) if report.answers == 0 => {
-                    shell.ok.run((format!("asked {name} — no record served"),))
-                }
-                Ok(_) => shell
-                    .ok
-                    .run((format!("asked {name} — fresh answer applied"),)),
-                Err(e) => return shell.err.run((e,)),
-            }
-            loaded.load().await;
-        });
-    };
-
-    let none = page.friends.is_empty();
-    view! {
-        <h3>"what friends tell you"</h3>
-        {if none {
-            view! {
-                <div class="dim">"no friend has told you anything about them yet"</div>
-            }
-        } else {
-            view! {
-                <div class="dim">"asking a friend dials only them — they'll know you asked"</div>
-            }
-        }}
-        {page
-            .friends
-            .into_iter()
-            .map(|friend| {
-                let FriendLens { petname, key, vouched_name, held, .. } = friend;
-                let photo_of = key.clone();
-                let ask_name = petname.clone();
-                view! {
-                    <div class="row">
-                        {move || {
-                            photos
-                                .with(|photos| photos.get(&photo_of).cloned())
-                                .map(|url| view! { <img class="avatar" src=url alt="" /> })
-                        }}
-                        <b>{petname}</b>
-                        <span class="dim">
-                            {vouched_name
-                                .map(|name| format!("calls them \u{201c}{name}\u{201d}"))
-                                .unwrap_or_else(|| "hasn't vouched a name".to_string())}
-                        </span>
-                        <button
-                            class="secondary"
-                            on:click=move |_| ask(key.clone(), ask_name.clone())
-                        >
-                            "ask again"
-                        </button>
-                    </div>
-                    {held
-                        .into_iter()
-                        .map(|line| view! { <div class="dim">{line}</div> })
-                        .collect::<Vec<_>>()}
-                }
-            })
-            .collect::<Vec<_>>()}
     }
 }
 

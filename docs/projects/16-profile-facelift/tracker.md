@@ -103,13 +103,17 @@ controls by their text, so each slice updates the steps it moves.
   knows no chat, and opens the app.)*
   **Then one session on a phone** for everything owed: back (S1), the camera
   scan and the clipboard (S4), a wake (S5), notification taps (S6).
-- [ ] **S7 · What a friend says.** From a contact's *Shared with friends*,
+- [x] **S7 · What a friend says.** 2026-12-29. From a contact's *Shared with friends*,
   see their page as one friend describes them: the name and photo that friend
-  shares, marked as the friend's words, one tap from my own view. Any friend
+  shares, marked as the friend's words, with my own name for them beside it. Any friend
   can be picked, one who has not been asked yet included; asking dials only
   them and says so. "Shares nothing" and "not asked yet" read differently.
   Nothing outside that page changes. *Done when:* a friend is asked for the
   first time about a contact added directly, and the page shows their answer.
+  *(`app/ui/src/person/friends.rs`. A friend's devices count as one friend.
+  That someone had no answer is said when it happens and not kept, so later
+  they read as not asked. Not knowing and not saying cannot be told apart,
+  and the page says so. Run in `web/e2e`, every answer included.)*
 - [ ] **S8 · Copy and polish.** Cut explanatory text that the layout now
   carries, and icons for the tab bar and remaining plain actions. (The
   unreadable merge dropdown: `color-scheme`, set in S3; to be confirmed on

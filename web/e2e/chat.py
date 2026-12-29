@@ -603,7 +603,7 @@ carol.back()
 carol.wait_for("+ new chat")
 print("ok: an invite link asked before adding")
 
-# When: bob adds carol, and tells friends her name
+# When: bob adds carol, and tells friends her name and his photo of her
 bob.js("location.href = arguments[0]", carol.invite_link())
 bob.wait_for("add carol?")
 bob.click("add to my people")
@@ -611,10 +611,17 @@ bob.wait_for("added carol")
 bob.click("People")
 bob.wait_for("+ add contact")
 bob.open_person("carol")
+bob.click("edit")
+bob.wait_for("only you see this")
+bob.pick_photo("purple")
+bob.click("save")
+bob.wait_for("shared with friends")
 bob.click("shared with friends")
-bob.wait_for("what you share")
+bob.wait_for("your photo of them")
 bob.js("document.querySelector('.tick input').click()")
 bob.wait_for("sharing the name")
+bob.js("[...document.querySelectorAll('.tick input')].at(-1).click()")
+bob.wait_for("sharing the photo")
 
 # And: alice, to whom carol is a stranger who wrote, looks at who that is
 alice.click("Chats")
@@ -667,8 +674,47 @@ if "not a contact" in alice.text():
 # And: bob's answer, the name he shares, is kept there
 alice.click("shared with friends")
 alice.wait_for("what friends tell you")
-alice.wait_for("calls them “carol”")
+alice.wait_for("“carol”")
+alice.click("bob")
+alice.wait_for("what bob says")
+alice.wait_for("in bob's words")
+alice.wait_until(
+    "return !!document.querySelector('.panel img.portrait')", "does not show bob's photo of carol"
+)
 print("ok: a stranger looked at, ignored, asked and added, with a friend's word on her")
+
+# When: she asks carol about bob, whom she added herself
+alice.click("People")
+alice.wait_for("+ add contact")
+alice.open_person("bob")
+alice.click("shared with friends")
+alice.wait_for("nobody has told you anything about them yet")
+alice.click("ask a friend")
+alice.wait_until(
+    "return [...document.querySelectorAll('.link-row')].map(e => e.innerText.trim()).join() === 'carol'",
+    "does not offer carol, and only carol, to ask about bob",
+)
+alice.click("carol")
+alice.wait_for("carol hasn't told you anything about them")
+alice.click("ask carol")
+
+# Then: carol knows him, and has shared nothing yet
+alice.wait_for("carol knows them, but shares no name or photo")
+
+# When: carol shares a name for him, and alice asks again
+carol.click("People")
+carol.wait_for("+ add contact")
+carol.open_person("bob")
+carol.click("shared with friends")
+carol.wait_for("what you share")
+carol.js("document.querySelector('.tick input').click()")
+carol.wait_for("sharing the name")
+alice.click("ask again")
+
+# Then: she sees him in carol's words, beside her own
+alice.wait_for("in carol's words")
+alice.wait_for("to you they are “bob”")
+print("ok: a friend asked about a contact for the first time")
 
 # When: she messages carol from her page
 alice.click("People")
@@ -679,6 +725,21 @@ alice.click("message")
 # Then: it is the chat they already have
 alice.wait_for("hello alice, carol here")
 carol.quit()
+
+# When: carol is gone, and alice asks her about bob again
+alice.click("People")
+alice.wait_for("+ add contact")
+alice.open_person("bob")
+alice.click("shared with friends")
+alice.wait_for("“bob”")
+alice.click("carol")
+alice.wait_for("in carol's words")
+alice.click("ask again")
+
+# Then: she is told so, and keeps what carol said before
+alice.wait_for("carol can't be reached right now")
+alice.wait_for("in carol's words")
+print("ok: a friend who cannot be reached is not taken for one with no answer")
 
 # Given: another bob
 namesake = Browser("the other bob")
@@ -703,8 +764,26 @@ alice.wait_for(f"added bob ({short_key})")
 alice.wait_for(short_key_of(bob_code))
 print("ok: a second bob, asked about and told apart")
 
-# When: she marks the new one's key as not his any more, on its device page
+# When: she asks the first bob about the second, whom he has never met
 NEW_BOB = f"[...document.querySelectorAll('.row')].find(e => e.innerText.includes('{short_key}'))"
+alice.wait_until(f"return !!{NEW_BOB}", "does not list the second bob")
+alice.js(f"{NEW_BOB}.click()")
+alice.wait_for("shared with friends")
+alice.click("shared with friends")
+alice.wait_for("ask a friend")
+alice.click("ask a friend")
+first_bob = f"bob ({short_key_of(bob_code)})"
+alice.wait_for(first_bob)
+alice.click(first_bob)
+alice.wait_for(f"ask {first_bob}")
+alice.click(f"ask {first_bob}")
+
+# Then: he has no answer
+alice.wait_for("had no answer")
+alice.click("People")
+alice.wait_for("+ add contact")
+
+# When: she marks the new one's key as not his any more, on its device page
 alice.wait_until(f"return !!{NEW_BOB}", "does not list the second bob")
 alice.js(f"{NEW_BOB}.click()")
 alice.wait_for("shared with friends")
