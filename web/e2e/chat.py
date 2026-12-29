@@ -751,6 +751,23 @@ if "not a relay" in alice.text():
     alice.fail("kept a relay that is none")
 print("ok: a relay removed and added, each saved where it was done")
 
+# When: she looks under the hood
+alice.click("diagnostics")
+
+# Then: it says who this device is and where it listens, and can be copied;
+# a browser keeps no log to show
+alice.wait_for("this device's key")
+alice.wait_for(RELAY)
+alice.js("navigator.clipboard.writeText = async text => { window.copied = text; }; window.copied = ''")
+alice.click("copy all of this")
+alice.wait_until("return window.copied !== ''", "copied nothing")
+report = alice.js("return window.copied")
+if not report.startswith("zink 0.") or RELAY not in report or short_key_of(alice_code) not in report:
+    alice.fail(f"copied {report!r}")
+if alice.js("return !!document.querySelector('.log')"):
+    alice.fail("shows a log a browser does not keep")
+print("ok: the diagnostics page")
+
 # Given: a second device of alice's, whose camera sees a relay's code
 relay_on_camera = os.path.join(WORK, "relay.y4m")
 film_relay_code(os.path.join(WORK, "closed.log"), relay_on_camera)

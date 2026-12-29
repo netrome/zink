@@ -17,7 +17,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Notification, NotificationPermission};
 use zink_app_commands::{Commands, Emit, Locate, Notify};
-use zink_app_dto::is_contact_code;
+use zink_app_dto::{Diagnostics, is_contact_code};
 use zink_client::browser_keystore::{self, Persistence};
 
 /// The database the device key lives in; client state is `zink.state`.
@@ -64,6 +64,11 @@ pub async fn dispatch(command: &str, args: serde_json::Value) -> Result<serde_js
     // has its own camera, behind the same command names.
     if let Some(operation) = command.strip_prefix("plugin:barcode-scanner|") {
         return scan::answer(operation).await;
+    }
+    // The native shell reads its files for this. A browser has no log file,
+    // and nothing wakes the app there.
+    if command == "read_diagnostics" {
+        return serde_json::to_value(Diagnostics::default()).map_err(|e| e.to_string());
     }
     let commands = COMMANDS.with(Rc::clone);
     commands.dispatch(command, args).await

@@ -10,11 +10,12 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, State};
 use zink_app_commands::{Commands, Emit, Locate, Notify};
 use zink_app_dto::{
-    AddPreview, AppState, Conversation, ConversationMembers, Inbox, Key, MailboxAnswers, Message,
-    OutgoingImage, PersonPage, PersonRef, QrPayload, RecordPreview, SiblingOffer, SubjectAsk,
-    UnknownMember, WhoIsReport,
+    AddPreview, AppState, Conversation, ConversationMembers, Diagnostics, Inbox, Key,
+    MailboxAnswers, Message, OutgoingImage, PersonPage, PersonRef, QrPayload, RecordPreview,
+    SiblingOffer, SubjectAsk, UnknownMember, WhoIsReport,
 };
 
+mod diagnostics;
 #[cfg(target_os = "android")]
 mod wake;
 
@@ -446,6 +447,13 @@ async fn unknown_members(
     commands.unknown_members(conversation).await
 }
 
+/// Not a shared command: the log and the wakes are this shell's own files.
+#[tauri::command]
+async fn read_diagnostics(app: AppHandle) -> Result<Diagnostics, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(diagnostics::read(&data_dir))
+}
+
 #[tauri::command]
 async fn dismiss(commands: State<'_, Shared>, subject: String) -> Result<(), String> {
     commands.dismiss(subject).await
@@ -505,7 +513,7 @@ fn install_diagnostics(data_dir: &Path) {
     let stderr = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
     let file = Some(data_dir).and_then(|dir| {
         std::fs::create_dir_all(dir).ok()?;
-        let path = dir.join("diag.log");
+        let path = dir.join(diagnostics::LOG_FILE);
         // Dumb rotation: one predecessor kept, nothing unbounded.
         if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 5 * 1024 * 1024) {
             let _ = std::fs::rename(&path, dir.join("diag.log.1"));
@@ -610,7 +618,8 @@ pub fn run() {
             unvouch,
             repudiate_key,
             unrecognize_device,
-            dismiss
+            dismiss,
+            read_diagnostics
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application")

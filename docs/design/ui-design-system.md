@@ -208,7 +208,9 @@ code; showing it changes nothing. Devices has this device's fingerprint, the
 others, and linking one more, where nothing is signed before the fingerprint
 has been confirmed. Settings (the sliders button) has the online marker, the
 browser's notification permission, and the relays: each listed by its host,
-with the full spec on its own page. A change is saved where it is made. The
+with the full spec on its own page. A change is saved where it is made. Last
+in settings is Diagnostics, in every build: version, key, relays, recent push
+wakes and the end of the log, to read or copy. Nothing else points at it. The
 front keeps what needs attention: having no relay, and a browser that may
 evict the key.
 

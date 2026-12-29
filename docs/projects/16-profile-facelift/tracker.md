@@ -11,7 +11,7 @@ paragraph, and nothing an advanced user can do today is lost. Me and every
 contact are the same page. Moving around works as on any phone app: back goes
 back, and a tapped notification opens its conversation.
 
-No change to the protocol, the client core or what is stored. S1–S4 and S7
+No change to the protocol, the client core or what is stored. S1–S4, S7 and S8
 are UI only; S5 adds a command that reads the logs, and S6 passes a
 conversation id along with a notification.
 
@@ -81,16 +81,30 @@ controls by their text, so each slice updates the steps it moves.
   Run in `web/e2e`, where the camera sees the code a real relay prints; a
   device is linked there by pasted code. The web app
   address, a setting of the native app, is not run by a test. Not on a phone.)*
-- [ ] **S5 · Diagnostics.** App version, this device's key, relays in full,
+- [ ] **S5 · Diagnostics.** 2026-12-29: built; **owed: a wake on a phone.** App version, this device's key, relays in full,
   recent wakes, and the tail of the log with a copy button. Removes the wake
   notification and its channel. *Done when:* a wake on the phone posts only
   the message, and its timings are on the page.
+  *(`app/ui/src/me/diagnostics.rs`; the native shell reads the files,
+  `app/src-tauri/src/diagnostics.rs`. The version includes `git describe`.
+  No log call writes message text; contacts' names, keys and addresses are
+  in it, and the page says so. Run in `web/e2e`, where there is no log or
+  wake to show; reading those is unit-tested.)*
 - [ ] **S6 · Notification opens its chat.** The conversation id travels with
   the notification through all three places that post one: the push wake
   (Kotlin), the running app (Tauri's plugin) and the browser (service
   worker). Back from there goes to Chats. *Done when:* a tap lands in the
   right chat with the app closed, in the background, and in a browser tab.
-- [ ] **S7 · Copy and polish.** Cut explanatory text that the layout now
+  **Then one session on a phone** for everything owed: back (S1), the camera
+  scan and the clipboard (S4), a wake (S5), notification taps (S6).
+- [ ] **S7 · What a friend says.** From a contact's *Shared with friends*,
+  see their page as one friend describes them: the name and photo that friend
+  shares, marked as the friend's words, one tap from my own view. Any friend
+  can be picked, one who has not been asked yet included; asking dials only
+  them and says so. "Shares nothing" and "not asked yet" read differently.
+  Nothing outside that page changes. *Done when:* a friend is asked for the
+  first time about a contact added directly, and the page shows their answer.
+- [ ] **S8 · Copy and polish.** Cut explanatory text that the layout now
   carries, and icons for the tab bar and remaining plain actions. (The
   unreadable merge dropdown: `color-scheme`, set in S3; to be confirmed on
   the desktop app, where it was seen.) ui-design-system.md §1–§3
@@ -102,15 +116,11 @@ controls by their text, so each slice updates the steps it moves.
   up, so the id must wait somewhere until the UI asks for it. The wake's
   notifications also share one pending intent today (request code 0); each
   needs its own, or a tap opens the wrong chat.
-- **What the log contains (S5).** Keys and relay addresses are expected, and
-  the page should say so beside the copy button. If message text turns out to
-  be logged, that is a bug to fix at the source.
-- **The browser (S5)** writes no log file, so its page shows only the rest.
 
 ## Non-goals
 
 - Showing a contact's QR.
-- The chat screen, beyond the icons in S7.
+- The chat screen, beyond the icons in S8.
 - Status for my own relays (reachable or not): there is no command for it.
 - Notification taps on the desktop: Tauri's plugin does not report them.
 - Scrolling to the exact message; the tap opens the conversation.
@@ -123,12 +133,9 @@ controls by their text, so each slice updates the steps it moves.
   a contact's dot came back 63 s after a page reload, against a 30 s ping
   interval. Seen while testing S1, not caused by it, and not looked into.
 
-- **Asking a friend about a contact for the first time.** The ask on *Shared
-  with friends* is only there for friends who have already told me something,
-  so for a contact added directly there is nobody to ask. As before this
-  project.
-- **A removed relay is listened to until the app restarts.** Its live
-  subscription is never stopped.
+- **Seeing everyone as a friend does.** Undecided. It would mean asking the
+  friend about every contact, which hands them the list, and names that are
+  not mine throughout the app invite writing to the wrong person.
 - **What message opens** could be a setting: the latest chat, or a new one.
 - **Introducing a contact.** Share Bob's code from his profile. A record is
   per device, and its relay list is unsigned, so whoever scans it trusts the

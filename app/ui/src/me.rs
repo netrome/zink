@@ -3,6 +3,7 @@
 
 mod code;
 mod devices;
+mod diagnostics;
 mod settings;
 
 use leptos::prelude::*;
@@ -31,6 +32,7 @@ pub(crate) enum MeSection {
     /// Another device of mine, by its key.
     Device(Key),
     LinkDevice,
+    Diagnostics,
 }
 
 impl MeSection {
@@ -43,6 +45,7 @@ impl MeSection {
             MeSection::Devices => "your devices",
             MeSection::Device(_) => "device",
             MeSection::LinkDevice => "link a device",
+            MeSection::Diagnostics => "diagnostics",
         }
     }
 }
@@ -189,6 +192,7 @@ pub(crate) fn MeSectionView(
                 MeSection::Devices => view! { <devices::Devices me=me /> }.into_any(),
                 MeSection::Device(key) => view! { <devices::Device key=key me=me /> }.into_any(),
                 MeSection::LinkDevice => view! { <devices::LinkDevice me=me /> }.into_any(),
+                MeSection::Diagnostics => view! { <diagnostics::Diagnostics me=me /> }.into_any(),
             }}
         </main>
     }

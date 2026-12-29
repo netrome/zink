@@ -125,6 +125,10 @@ from the identifiers, which stand in for `google-services.json` and its
 Gradle plugin. They are public; every APK carries them. A fork replaces
 all five and runs its own gateway.
 
+Every wake's outcome and timings are recorded on the device
+(`Diag.kt`) and listed on the app's Diagnostics page. A wake posts no
+notification about itself.
+
 Measured (one phone, debug build, unplugged): a cold wake after a reboot
 took 0.6 s from push to process, and an empty drain 0.2 s. ⚠️ Not yet
 measured: an hour or more of Doze, mobile data, a release build.

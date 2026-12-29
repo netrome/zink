@@ -69,6 +69,23 @@ pub struct AppState {
     pub presence: bool,
 }
 
+/// What this device recorded about itself, for the Diagnostics page.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Diagnostics {
+    /// Recent push wakes, newest first. `None` where nothing wakes the app.
+    pub wakes: Option<Vec<Wake>>,
+    /// The end of the log. `None` where none is kept.
+    pub log: Option<String>,
+}
+
+/// One push wake (push-wake.md §5).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Wake {
+    pub at_ms: u64,
+    /// What came of it, and its timings.
+    pub summary: String,
+}
+
 /// One recognized own device (multi-device.md §3).
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DeviceRow {

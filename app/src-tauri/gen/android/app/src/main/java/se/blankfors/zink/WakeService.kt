@@ -56,8 +56,8 @@ class WakeService : FirebaseMessagingService() {
       "wake: $outcome · drain $drainMs ms · total $totalMs ms · process age $processAgeMs ms" +
         " · app running ${report.getBoolean("app_running")} · transit $transitMs ms" +
         " · priority ${message.originalPriority}→${message.priority}"
+    // Shown on the app's Diagnostics page.
     diagLog(summary)
-    if (BuildConfig.DEBUG) postDiagnostics(summary)
   }
 
   private fun postMessage(title: String, body: String) {
@@ -86,22 +86,6 @@ class WakeService : FirebaseMessagingService() {
     manager.notify(nextId(), notification)
   }
 
-  /** Debug builds only: each wake's timings, readable without a cable. */
-  private fun postDiagnostics(summary: String) {
-    val manager = getSystemService(NotificationManager::class.java)
-    manager.createNotificationChannel(
-      NotificationChannel(DIAGNOSTICS, "Wake diagnostics", NotificationManager.IMPORTANCE_LOW)
-    )
-    val notification =
-      Notification.Builder(this, DIAGNOSTICS)
-        .setContentTitle("zink wake")
-        .setContentText(summary)
-        .setStyle(Notification.BigTextStyle().bigText(summary))
-        .setSmallIcon(R.mipmap.ic_launcher)
-        .build()
-    manager.notify(nextId(), notification)
-  }
-
   /** Distinct per notification, so one never replaces another. */
   private fun nextId(): Int = (SystemClock.elapsedRealtimeNanos() and 0x7fffffff).toInt()
 
@@ -116,7 +100,6 @@ class WakeService : FirebaseMessagingService() {
 
   companion object {
     private const val MESSAGES = "default"
-    private const val DIAGNOSTICS = "zink-wake-diagnostics"
 
     init {
       // The Activity loads the same library; a second load is a no-op.

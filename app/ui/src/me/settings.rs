@@ -57,6 +57,8 @@ pub(super) fn Settings(me: Me) -> impl IntoView {
         }}
         <LinkRow name="add a relay" press=move || me.open(MeSection::AddRelay) />
         {crate::invite::web_app_setting(me.shell)}
+        <h3>"under the hood"</h3>
+        <LinkRow name="diagnostics" press=move || me.open(MeSection::Diagnostics) />
     }
 }
 
