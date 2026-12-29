@@ -1,6 +1,6 @@
 # Profile facelift: one profile page, details one tap down
 
-> **Status: 💡 scoped 2026-12-29, not started.** Trigger: the contact page
+> **Status: 🚧 in progress (scoped 2026-12-29).** Trigger: the contact page
 > and Me show every capability at one level, so a photo and a relay override
 > get equal weight, and each control needs a sentence to explain it.
 
@@ -56,6 +56,8 @@ controls by their text, so each slice updates the steps it moves.
 - [ ] **S1 · Back.** Navigation writes history; back and ‹ follow it.
   *Done when:* `web/e2e` goes back from a chat and from a contact, and an
   invite link still opens in the running app. Android checked by hand.
+  *(2026-12-29: built, in `app/ui/src/nav.rs`; the `web/e2e` part is done.
+  **Owed: the check on a phone.**)*
 - [ ] **S2 · Header and edit sheet.** The shared header, ✎ and its sheet,
   the first icons, used by Me and the person page. The rest of both pages
   stays below it, unchanged. *Done when:* a rename and a photo change work
@@ -87,9 +89,9 @@ controls by their text, so each slice updates the steps it moves.
   up, so the id must wait somewhere until the UI asks for it. The wake's
   notifications also share one pending intent today (request code 0); each
   needs its own, or a tap opens the wrong chat.
-- **What the log contains (S5).** Read through what is logged before adding
-  the copy button: keys and relay addresses are expected and the page should
-  say so, message text must not be there.
+- **What the log contains (S5).** Keys and relay addresses are expected, and
+  the page should say so beside the copy button. If message text turns out to
+  be logged, that is a bug to fix at the source.
 - **The browser (S5)** writes no log file, so its page shows only the rest.
 
 ## Non-goals
@@ -103,6 +105,10 @@ controls by their text, so each slice updates the steps it moves.
 - Any new setting.
 
 ## Follow-ups (not this project)
+
+- **The online marker is slow to return after a restart.** In a browser run,
+  a contact's dot came back 63 s after a page reload, against a 30 s ping
+  interval. Seen while testing S1, not caused by it, and not looked into.
 
 - **Introducing a contact.** Share Bob's code from his profile. A record is
   per device, and its relay list is unsigned, so whoever scans it trusts the

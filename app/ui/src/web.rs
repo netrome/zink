@@ -79,7 +79,9 @@ pub fn take_invite() -> Option<String> {
     let code = invite_in(&location.hash().ok()?)?;
     let here = format!("{}{}", location.pathname().ok()?, location.search().ok()?);
     if let Ok(history) = window.history() {
-        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&here));
+        // The entry keeps its state: that is its place in `crate::nav`.
+        let state = history.state().unwrap_or(JsValue::NULL);
+        let _ = history.replace_state_with_url(&state, "", Some(&here));
     }
     Some(code)
 }

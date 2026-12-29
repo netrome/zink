@@ -9,6 +9,7 @@ mod image;
 mod invite;
 mod invoke;
 mod me;
+mod nav;
 mod onboarding;
 mod people;
 mod person;
@@ -24,6 +25,7 @@ use chat::ChatView;
 use chats::ChatsView;
 use draft::DraftChatView;
 use me::MeView;
+use nav::{Nav, View};
 use onboarding::OnboardingView;
 use people::PeopleView;
 use person::PersonView;
@@ -65,34 +67,6 @@ fn browser_setup() -> impl IntoView {
 
 #[cfg(not(feature = "web"))]
 fn browser_setup() -> impl IntoView {}
-
-/// Which screen is showing. `Chat` carries its label so the header doesn't
-/// need a lookup; `Draft` is a chat with no genesis yet (project 6 S1) —
-/// the picked people, nothing stored.
-#[derive(Clone, PartialEq)]
-enum View {
-    Chats,
-    Chat {
-        id: String,
-        label: String,
-    },
-    Draft {
-        to: Vec<PersonRef>,
-    },
-    People,
-    /// The person page for a contact person, by opaque person id (project
-    /// 7 S3) — ids identify, labels display, so a rename never invalidates
-    /// the view.
-    Person {
-        id: String,
-    },
-    /// The same page for a bare key — the stranger variant (S3): message
-    /// requests preview here without opening the chat.
-    Key {
-        key: Key,
-    },
-    Me,
-}
 
 #[derive(Serialize)]
 struct NoArgs {}
@@ -215,6 +189,24 @@ fn App() -> impl IntoView {
     load_state();
     load_conversations();
 
+    // Every arrival on a screen, opened or gone back to, re-reads what it
+    // lists: it may have changed while another was showing.
+    let nav = Nav::start(Callback::new(move |(next,): (View,)| {
+        match &next {
+            View::Chats => load_conversations(),
+            View::Chat { id, .. } => {
+                // Don't flash the previous chat's rows under the new
+                // header (S4).
+                messages.set(Vec::new());
+                load_messages(id.clone());
+            }
+            View::People | View::Me => load_state(),
+            View::Draft { .. } | View::Person { .. } | View::Key { .. } => {}
+        }
+        view.set(next);
+    }));
+    let back = move || nav.back();
+
     // Presence (project 13). Showing: the set of online contact keys,
     // re-read whenever the command layer says it changed.
     let online = Online(RwSignal::new(std::collections::BTreeSet::new()));
@@ -269,21 +261,15 @@ fn App() -> impl IntoView {
         });
     });
 
-    let open_chat = move |id: String, label: String| {
-        // Don't flash the previous chat's rows under the new header (S4).
-        messages.set(Vec::new());
-        load_messages(id.clone());
-        view.set(View::Chat { id, label });
-    };
-    let start_draft = move |to: Vec<PersonRef>| view.set(View::Draft { to });
-    let open_person = move |id: String| view.set(View::Person { id });
-    let open_key = move |key: Key| view.set(View::Key { key });
+    let open_chat = move |id: String, label: String| nav.open(View::Chat { id, label });
+    let start_draft = move |to: Vec<PersonRef>| nav.open(View::Draft { to });
+    let open_person = move |id: String| nav.open(View::Person { id });
+    let open_key = move |key: Key| nav.open(View::Key { key });
     // Onboarding done → drop the takeover and land on Chats.
     let finish_onboarding = move || {
         onboarding.set(false);
         load_state();
-        load_conversations();
-        view.set(View::Chats);
+        nav.open(View::Chats);
     };
     // …or, having joined by a friend's invite, in a chat with them
     // (project 12): a draft, since nothing has been said yet.
@@ -291,14 +277,14 @@ fn App() -> impl IntoView {
         onboarding.set(false);
         load_state();
         load_conversations();
-        view.set(View::Draft { to: vec![friend] });
+        nav.open(View::Draft { to: vec![friend] });
     };
 
     // An invite reaching a user who is already set up is a contact to add,
     // on People. (A new user's setup takes it instead.)
     Effect::new(move |_| {
         if invite.with(Option::is_some) && state.with(Option::is_some) && !onboarding.get() {
-            view.set(View::People);
+            nav.open(View::People);
         }
     });
 
@@ -343,7 +329,7 @@ fn App() -> impl IntoView {
                 <DraftChatView
                     to=to
                     open_chat=open_chat
-                    back=move || view.set(View::Chats)
+                    back=back
                     ok=ok
                     err=err
                 />
@@ -358,10 +344,7 @@ fn App() -> impl IntoView {
                     drafts=chat_drafts
                     reload_messages=load_messages
                     open_key=open_key
-                    back=move || {
-                        load_conversations();
-                        view.set(View::Chats);
-                    }
+                    back=back
                     ok=ok
                     err=err
                 />
@@ -383,7 +366,7 @@ fn App() -> impl IntoView {
                 <PersonView
                     target=person::PageTarget::Person(id)
                     reload=load_state
-                    back=move || view.set(View::People)
+                    back=back
                     open_chat=open_chat
                     start_draft=start_draft
                     ok=ok
@@ -395,10 +378,7 @@ fn App() -> impl IntoView {
                 <PersonView
                     target=person::PageTarget::Key(key)
                     reload=load_state
-                    back=move || {
-                        load_conversations();
-                        view.set(View::Chats);
-                    }
+                    back=back
                     open_chat=open_chat
                     start_draft=start_draft
                     ok=ok
@@ -416,10 +396,7 @@ fn App() -> impl IntoView {
                 class:active=move || {
                     matches!(view.get(), View::Chats | View::Chat { .. } | View::Draft { .. })
                 }
-                on:click=move |_| {
-                    load_conversations();
-                    view.set(View::Chats);
-                }
+                on:click=move |_| nav.open(View::Chats)
             >
                 "Chats"
                 {move || {
@@ -439,19 +416,13 @@ fn App() -> impl IntoView {
                 class:active=move || {
                     matches!(view.get(), View::People | View::Person { .. } | View::Key { .. })
                 }
-                on:click=move |_| {
-                    load_state();
-                    view.set(View::People);
-                }
+                on:click=move |_| nav.open(View::People)
             >
                 "People"
             </button>
             <button
                 class:active=move || view.get() == View::Me
-                on:click=move |_| {
-                    load_state();
-                    view.set(View::Me);
-                }
+                on:click=move |_| nav.open(View::Me)
             >
                 "Me"
             </button>

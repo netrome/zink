@@ -91,6 +91,10 @@ class Browser:
             time.sleep(0.2)
         self.fail(what)
 
+    def back(self):
+        """The browser's own back button."""
+        webdriver("POST", f"/session/{self.session}/back", {})
+
     def reload(self):
         webdriver("POST", f"/session/{self.session}/refresh", {})
 
@@ -333,6 +337,36 @@ bob.click("send")
 alice.wait_for("hi alice, got it")
 print("ok: a message each way, live")
 
+# When: alice, in that chat, goes back, and back again from bob's page
+alice.back()
+
+# Then: she is on Chats, then on People, then on Chats
+alice.wait_for("+ new chat")
+alice.click("People")
+alice.wait_for("+ add contact")
+alice.js(
+    "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
+)
+alice.wait_for("delete contact")
+alice.back()
+alice.wait_for("+ add contact")
+alice.back()
+alice.wait_for("+ new chat")
+
+# And: the page's own back button leaves no step behind for the browser's
+alice.click("People")
+alice.wait_for("+ add contact")
+alice.js(
+    "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
+)
+alice.wait_for("delete contact")
+alice.click("‹ back")
+alice.wait_for("+ add contact")
+alice.back()
+alice.wait_for("+ new chat")
+
+print("ok: back goes back")
+
 # Given: alice and bob, each other's contacts, both with the app in view
 BOB_ONLINE = (
     "return [...document.querySelectorAll('.row')]"
@@ -402,6 +436,8 @@ if "added bob" in carol.text():
     carol.fail("added someone because a link said so")
 carol.click("add to my people")
 carol.wait_for("added bob")
+carol.back()
+carol.wait_for("+ new chat")
 print("ok: an invite link asked before adding")
 carol.quit()
 
@@ -485,6 +521,8 @@ for name, (old, new) in deploy.items():
         file.write(text.replace(old, new))
 alice.reload()
 alice.wait_for("+ new chat")
+# (Reloaded on People: it starts on Chats, at the first entry of its history.)
+alice.wait_until("return history.state === '0'", "kept its place in history over a reload")
 first_launch = alice.js("return document.title")
 alice.wait_until_awaited(
     "!!(await navigator.serviceWorker.getRegistration())?.waiting",

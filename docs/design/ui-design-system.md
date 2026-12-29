@@ -177,6 +177,13 @@ structurally).
   offline"). **No hard-coded default relay:** the user provides at least one
   (their own, or one a friend shares); a default list is deferred.
 
+**Back** goes one level up, whichever button asks: the one on screen, the
+browser's, or Android's. Chats is the bottom; a chat, a draft, People and Me
+sit directly on it, wherever they were opened from; a person page sits on the
+screen that opened it. A reload starts on Chats. Each screen is an entry in
+the browser's session history, which is what the system buttons follow
+(`app/ui/src/nav.rs`).
+
 **Every rendered identifier navigates to the person page** (project 7 S4):
 chat sender lines, members-panel rows, and wild-key rows tap through to the
 §1 lens (a member key lands on its person's page; a stranger key on the

@@ -26,7 +26,7 @@ Start a new effort as the next number: `docs/projects/N-name/`.
 | 13 | Presence — the online marker, volunteered peer to peer | ✅ complete (2026-12-15) | [13-presence/tracker.md](./13-presence/tracker.md) |
 | 14 | Push notifications — a wake URL, a stateless gateway, FCM | ✅ complete (2026-12-26) | [14-push-notifications/tracker.md](./14-push-notifications/tracker.md) |
 | 15 | Contact identity — names may repeat, contacts can be deleted | ✅ complete (2026-12-26) | [15-contact-identity/tracker.md](./15-contact-identity/tracker.md) |
-| 16 | Profile facelift — one profile page, details one tap down | 💡 scoped (2026-12-29) | [16-profile-facelift/tracker.md](./16-profile-facelift/tracker.md) |
+| 16 | Profile facelift — one profile page, details one tap down | 🚧 in progress (scoped 2026-12-29) | [16-profile-facelift/tracker.md](./16-profile-facelift/tracker.md) |
 
 *Projects 1–2 closed the same day; project 2 ran parallel to the tail of
 project 1. Projects 3–4 are the post-MVP engineering-excellence iterations:
