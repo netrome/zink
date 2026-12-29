@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::IgnoredAny;
 use zink_app_dto::{AppState, PersonPage};
 
-use crate::icons::{self, IconButton};
+use crate::icons::{self, Glyph, IconButton};
 use crate::nav::Whom;
 use crate::{NoArgs, avatar_data_url, image, invoke};
 
@@ -37,6 +37,42 @@ pub(crate) fn ProfileHeader(
                     })}
             </div>
             {line.map(|line| view! { <div class="dim">{line}</div> })}
+        </div>
+    }
+}
+
+/// A row that leads to a page further in.
+#[component]
+pub(crate) fn LinkRow(
+    #[prop(into)] name: String,
+    /// What can be said already, at the row's end.
+    #[prop(optional, into)]
+    detail: String,
+    press: impl Fn() + Send + 'static,
+) -> impl IntoView {
+    view! {
+        <button class="link-row" on:click=move |_| press()>
+            <span>{name}</span>
+            <span class="dim">{detail}</span>
+            <Glyph icon=icons::FORWARD />
+        </button>
+    }
+}
+
+/// The top of a page further in: the way back, what it is, whose.
+#[component]
+pub(crate) fn TopBar(
+    title: Signal<String>,
+    subtitle: Signal<String>,
+    back: impl Fn() + Send + 'static,
+) -> impl IntoView {
+    view! {
+        <div class="top-bar">
+            <IconButton icon=icons::BACK name="back" press=back />
+            <div>
+                <h2>{move || title.get()}</h2>
+                <div class="dim">{move || subtitle.get()}</div>
+            </div>
         </div>
     }
 }

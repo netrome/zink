@@ -9,7 +9,18 @@ use leptos::prelude::*;
 pub(crate) struct Icon(&'static str);
 
 pub(crate) const BACK: Icon = Icon("M15 5l-7 7 7 7");
+pub(crate) const FORWARD: Icon = Icon("M9 5l7 7-7 7");
 pub(crate) const EDIT: Icon = Icon("M4 20l1-4L16 5l3 3L8 19zM13.5 7.5l3 3");
+
+/// The drawing itself, for beside a text that says what it means.
+#[component]
+pub(crate) fn Glyph(icon: Icon) -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d=icon.0 />
+        </svg>
+    }
+}
 
 #[component]
 pub(crate) fn IconButton(
@@ -20,9 +31,7 @@ pub(crate) fn IconButton(
 ) -> impl IntoView {
     view! {
         <button class="icon-button" title=name aria-label=name on:click=move |_| press()>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d=icon.0 />
-            </svg>
+            <Glyph icon=icon />
         </button>
     }
 }

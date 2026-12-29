@@ -1488,12 +1488,15 @@ async fn notify_arrivals(
 /// Render-ready disavowal warnings for a key (D4c): every valid negative
 /// says WHO; only same-person ones exclude from replies.
 async fn disavowal_lines(client: &Client, key: PublicKey) -> Result<Vec<String>, String> {
+    let me = client.public_key();
     Ok(client
         .disavowals(key)
         .await?
         .into_iter()
         .map(|disavowal| {
-            if disavowal.excludes {
+            if disavowal.attester == me {
+                "⚠ disavowed by you — excluded from your replies".to_string()
+            } else if disavowal.excludes {
                 format!(
                     "⚠ disavowed by {} — excluded from your replies",
                     disavowal.attester_label
@@ -2362,6 +2365,25 @@ mod tests {
         };
         assert_eq!(with(first.id).await, 0);
         assert_eq!(with(second.id).await, 1);
+    }
+
+    #[tokio::test]
+    async fn person_page__should_say_that_a_disavowal_is_the_users_own() {
+        // Given
+        let commands = commands("own-disavowal");
+        let person = add(&commands, 20, "Mårten").await;
+        let page = commands.person_page(person.id.clone()).await.expect("page");
+        let key = page.devices[0].key.0.clone();
+
+        // When
+        commands.repudiate_key(key).await.expect("repudiate");
+
+        // Then
+        let page = commands.person_page(person.id).await.expect("page");
+        assert_eq!(
+            page.devices[0].disavowals,
+            ["⚠ disavowed by you — excluded from your replies"]
+        );
     }
 
     #[tokio::test]

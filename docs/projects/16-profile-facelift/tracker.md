@@ -63,10 +63,16 @@ controls by their text, so each slice updates the steps it moves.
   stays below it, unchanged. *Done when:* a rename and a photo change work
   from the same button on Me and on a contact.
   *(`app/ui/src/profile.rs`, `icons.rs`; run in `web/e2e`, not on a phone.)*
-- [ ] **S3 · Contact subpages.** Conversations, Devices and the device page,
+- [x] **S3 · Contact subpages.** 2026-12-29. Conversations, Devices and the device page,
   Shared with friends, More. Lens tabs removed. *Done when:* every act on
   today's page is reachable, and a contact with a disavowed key shows the
   warning on the front.
+  *(`app/ui/src/person.rs` is the front, `person/` the pages under it. With
+  one device its row goes straight to it, without the list. Sharing is
+  ticks, one per thing shared. A stranger's page has "what friends say".
+  **message** opens a draft, which lists the chats already had. Run in
+  `web/e2e`; merge and split in a one-off run; the stranger's page and a
+  friend's answers only compile. Not on a phone.)*
 - [ ] **S4 · Me: settings, devices, QR.** The ⚙ page, Me's Devices page and
   the QR screen; edits save where they are made. *Done when:* adding a relay
   by typing and by scanning, and linking a device, work from their new homes.
@@ -80,8 +86,9 @@ controls by their text, so each slice updates the steps it moves.
   worker). Back from there goes to Chats. *Done when:* a tap lands in the
   right chat with the app closed, in the background, and in a browser tab.
 - [ ] **S7 · Copy and polish.** Cut explanatory text that the layout now
-  carries, icons for the tab bar and remaining plain actions, and the
-  merge dropdown that is unreadable in dark mode. ui-design-system.md §1–§3
+  carries, and icons for the tab bar and remaining plain actions. (The
+  unreadable merge dropdown: `color-scheme`, set in S3; to be confirmed on
+  the desktop app, where it was seen.) ui-design-system.md §1–§3
   and push-wake.md rewritten to match.
 
 ## To settle while building

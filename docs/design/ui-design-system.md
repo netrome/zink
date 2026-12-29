@@ -166,10 +166,8 @@ structurally).
   No permanent compose form, no refresh button (live delivery + the 60 s
   backstop poll cover it; a visible refresh button only sows doubt).
 - **People** — *"who do I know?"* Just the contact list + a **+** (scan / paste
-  / pair as focused sub-flows). Tapping a person opens a **detail screen** built
-  as the §1 lens: my lens (petname, avatar, their device keys) · their self-claim ·
-  **friends' lens** (vouched names). Trust actions (vouch / repudiate) and
-  disavowal warnings in context.
+  / pair as focused sub-flows). Tapping a person opens their **person page**
+  (below).
 - **Me** — *"who am I, and how do I reach the world?"* Name, avatar, my QR, my
   linked devices (with directional recognition, §1), and my relays. Relays are
   **first-class and user-visible** (multi-relay out of the box) but surfaced
@@ -190,6 +188,16 @@ under it, and ✎. The button opens the same screen for both. For a contact it
 edits my lens, for me what I claim, and the screen says who sees the change.
 Under a contact's name is the name they give themself, when it differs; under
 mine, this device's label. A stranger has no ✎.
+
+**A person page's front is who they are to me and what needs my attention**
+(`app/ui/src/person.rs`): the header, **message**, disavowal warnings, a
+sibling device's conflicting rename, a stranger's add / ask / ignore.
+Everything else is one tap down, a page each: conversations, devices (a page
+per device: fingerprint, link evidence, relays, "this key isn't them
+anymore"), shared with friends (both directions), and more (merge, delete).
+The three layers of §1 stay apart by place: my lens is the front, their claim
+the line under the name and the device pages, friends' views their own page.
+A warning never moves off the front.
 
 **Every rendered identifier navigates to the person page** (project 7 S4):
 chat sender lines, members-panel rows, and wild-key rows tap through to the

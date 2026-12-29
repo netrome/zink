@@ -10,6 +10,8 @@ use leptos::prelude::*;
 use wasm_bindgen::JsValue;
 use zink_app_dto::{Key, PersonRef};
 
+use crate::person::{PageTarget, Section};
+
 /// Which screen is showing. `Chat` carries its label so the header doesn't
 /// need a lookup; `Draft` is a chat with no genesis yet (project 6 S1) —
 /// the picked people, nothing stored.
@@ -34,6 +36,11 @@ pub(crate) enum View {
     /// requests preview here without opening the chat.
     Key {
         key: Key,
+    },
+    /// A page under a person's page.
+    Section {
+        of: PageTarget,
+        section: Section,
     },
     Me,
     /// Changing a profile's name and photo.
@@ -63,7 +70,9 @@ impl View {
         match self {
             View::Chats => Parent::Outside,
             View::Chat { .. } | View::Draft { .. } | View::People | View::Me => Parent::Chats,
-            View::Person { .. } | View::Key { .. } | View::Edit { .. } => Parent::Opener,
+            View::Person { .. } | View::Key { .. } | View::Section { .. } | View::Edit { .. } => {
+                Parent::Opener
+            }
         }
     }
 }

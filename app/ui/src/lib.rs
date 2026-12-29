@@ -30,7 +30,7 @@ use me::MeView;
 use nav::{Nav, View, Whom};
 use onboarding::OnboardingView;
 use people::PeopleView;
-use person::PersonView;
+use person::{PersonView, SectionView};
 use profile::EditView;
 use zink_app_dto::{AppState, Inbox, Key, Message, PersonRef};
 
@@ -204,7 +204,11 @@ fn App() -> impl IntoView {
                 load_messages(id.clone());
             }
             View::People | View::Me => load_state(),
-            View::Draft { .. } | View::Person { .. } | View::Key { .. } | View::Edit { .. } => {}
+            View::Draft { .. }
+            | View::Person { .. }
+            | View::Key { .. }
+            | View::Section { .. }
+            | View::Edit { .. } => {}
         }
         view.set(next);
     }));
@@ -269,6 +273,13 @@ fn App() -> impl IntoView {
     let open_person = move |id: String| nav.open(View::Person { id });
     let open_key = move |key: Key| nav.open(View::Key { key });
     let open_edit = move |whom: Whom| nav.open(View::Edit { whom });
+    let shell = person::Shell {
+        open: Callback::new(move |(view,): (View,)| nav.open(view)),
+        back: Callback::new(move |()| nav.back()),
+        reload: Callback::new(move |()| load_state()),
+        ok: Callback::new(move |(text,): (String,)| ok(&text)),
+        err: Callback::new(move |(text,): (String,)| err(text)),
+    };
     // Onboarding done → drop the takeover and land on Chats.
     let finish_onboarding = move || {
         onboarding.set(false);
@@ -367,29 +378,15 @@ fn App() -> impl IntoView {
             }
             .into_any(),
             View::Person { id } => view! {
-                <PersonView
-                    target=person::PageTarget::Person(id)
-                    reload=load_state
-                    back=back
-                    open_chat=open_chat
-                    start_draft=start_draft
-                    open_edit=open_edit
-                    ok=ok
-                    err=err
-                />
+                <PersonView target=person::PageTarget::Person(id) shell=shell />
             }
             .into_any(),
             View::Key { key } => view! {
-                <PersonView
-                    target=person::PageTarget::Key(key)
-                    reload=load_state
-                    back=back
-                    open_chat=open_chat
-                    start_draft=start_draft
-                    open_edit=open_edit
-                    ok=ok
-                    err=err
-                />
+                <PersonView target=person::PageTarget::Key(key) shell=shell />
+            }
+            .into_any(),
+            View::Section { of, section } => view! {
+                <SectionView of=of section=section shell=shell />
             }
             .into_any(),
             View::Me => view! {
@@ -435,7 +432,7 @@ fn App() -> impl IntoView {
                         view.get(),
                         View::People
                             | View::Person { .. }
-                            | View::Key { .. }
+                            | View::Key { .. } | View::Section { .. }
                             | View::Edit { whom: Whom::Person(_) }
                     )
                 }

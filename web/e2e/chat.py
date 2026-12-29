@@ -372,7 +372,7 @@ alice.wait_for("+ add contact")
 alice.js(
     "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
 )
-alice.wait_for("delete contact")
+alice.wait_for("shared with friends")
 alice.back()
 alice.wait_for("+ add contact")
 alice.back()
@@ -384,7 +384,7 @@ alice.wait_for("+ add contact")
 alice.js(
     "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
 )
-alice.wait_for("delete contact")
+alice.wait_for("shared with friends")
 alice.click("back")
 alice.wait_for("+ add contact")
 alice.back()
@@ -489,10 +489,25 @@ alice.wait_for(f"added bob ({short_key})")
 alice.wait_for(short_key_of(bob_code))
 print("ok: a second bob, asked about and told apart")
 
-# When: she deletes the new one from his page
+# When: she marks the new one's key as not his any more, on its device page
 NEW_BOB = f"[...document.querySelectorAll('.row')].find(e => e.innerText.includes('{short_key}'))"
 alice.wait_until(f"return !!{NEW_BOB}", "does not list the second bob")
 alice.js(f"{NEW_BOB}.click()")
+alice.wait_for("shared with friends")
+alice.click("device")
+alice.wait_for("fingerprint")
+alice.wait_for(RELAY)
+alice.click("this key isn't them anymore")
+alice.click("⚠ confirm — this key isn't them")
+alice.wait_for("disavowed by you")
+alice.click("back")
+
+# Then: the front of his page says so
+alice.wait_for("shared with friends")
+alice.wait_for("disavowed by you")
+
+# When: she deletes him
+alice.click("more")
 alice.wait_for("delete contact")
 alice.click("delete contact")
 alice.wait_for("confirm — delete them from this device")
@@ -512,7 +527,7 @@ print("ok: a contact deleted from their page")
 alice.js(
     "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
 )
-alice.wait_for("delete contact")
+alice.wait_for("shared with friends")
 alice.click("edit")
 alice.wait_for("only you see this")
 alice.fill("name", "robert")
@@ -531,7 +546,7 @@ alice.fill("name", "bobby")
 alice.back()
 
 # Then: nothing changed, and back from his page is People
-alice.wait_for("delete contact")
+alice.wait_for("shared with friends")
 if "bobby" in alice.text():
     alice.fail("saved an edit that was abandoned")
 alice.back()
@@ -554,6 +569,45 @@ alice.wait_for(RELAY)
 alice.wait_for(CLOSED_RELAY)
 alice.wait_until("return !!document.querySelector('img.portrait')", "lost her new photo")
 print("ok: one edit button, for a contact and for herself")
+
+# When: alice ticks what friends may hear about robert, and unticks one
+TICKED = "return [...document.querySelectorAll('.tick')].map(t => t.innerText.trim() + ':' + t.firstElementChild.checked)"
+alice.click("People")
+alice.wait_for("+ add contact")
+alice.js(
+    "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('robert')).click()"
+)
+alice.wait_for("shared with friends")
+alice.click("shared with friends")
+alice.wait_for("what you share")
+alice.js("document.querySelectorAll('.tick input')[0].click()")
+alice.wait_for("sharing the name")
+alice.js("document.querySelectorAll('.tick input')[1].click()")
+alice.wait_for("sharing the photo")
+alice.js("document.querySelectorAll('.tick input')[1].click()")
+alice.wait_for("no longer sharing it")
+
+# Then: the page says the same when it is opened again
+alice.back()
+alice.wait_for("conversations")
+alice.click("shared with friends")
+alice.wait_for("what you share")
+ticked = alice.js(TICKED)
+if ticked != ["the name “robert”:true", "your photo of them:false"]:
+    alice.fail(f"remembers {ticked!r} as shared")
+
+# When: she opens their conversation from his page
+alice.back()
+alice.wait_for("conversations")
+alice.click("conversations")
+alice.wait_for("hi alice, got it")
+alice.js("document.querySelector('.row').click()")
+
+# Then: back from it is Chats, wherever it was opened
+alice.wait_for("hello bob, from a browser")
+alice.back()
+alice.wait_for("+ new chat")
+print("ok: a contact's page, and the pages under it")
 
 # Given: the app's service worker, holding a copy of every file in the bundle
 SHELL = "(await caches.keys()).filter(name => name.startsWith('zink-shell-'))"
@@ -591,6 +645,8 @@ for name, (old, new) in deploy.items():
         text = file.read()
     with open(path, "w") as file:
         file.write(text.replace(old, new))
+alice.click("Me")
+alice.wait_for("your relays")
 alice.reload()
 alice.wait_for("+ new chat")
 # (Reloaded on Me: it starts on Chats, at the first entry of its history.)
