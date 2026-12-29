@@ -33,6 +33,10 @@ import urllib.error
 import urllib.request
 
 DRIVER, APP, RELAY, WORK, CLOSED_RELAY = sys.argv[1:6]
+# The relays as the settings page lists them: by host.
+RELAY_NAME, CLOSED_RELAY_NAME = (
+    spec.split("#")[1].removeprefix("http://") for spec in (RELAY, CLOSED_RELAY)
+)
 
 # A camera that needs no hardware and asks no permission. Without a file it
 # shows Chromium's test pattern, which holds no code.
@@ -119,7 +123,8 @@ class Browser:
     def click(self, label, selector="button"):
         clicked = self.js(
             "const hit = [...document.querySelectorAll(arguments[1])].reverse()"
-            ".find(e => (e.innerText || '').trim() === arguments[0]"
+            # A row says more after its name, on a line of its own.
+            ".find(e => (e.innerText || '').trim().split('\\n')[0] === arguments[0]"
             " || e.getAttribute('aria-label') === arguments[0]);"
             "if (!hit) return false; hit.click(); return true;",
             label,
@@ -199,13 +204,7 @@ class Browser:
             width,
             height,
         )
-        # YUV4MPEG2, 4:2:0: a brightness plane, then two colour planes at a
-        # quarter of its size, held at grey.
-        colour = bytes([128]) * (width * height // 2)
-        frame = b"FRAME\n" + base64.b64decode(luma) + colour
-        with open(path, "wb") as video:
-            video.write(f"YUV4MPEG2 W{width} H{height} F10:1 Ip A1:1 C420jpeg\n".encode())
-            video.write(frame * 10)
+        write_video(path, base64.b64decode(luma))
 
     def set_up(self, name, relays=(), film_code_to=None, scan_friend=None):
         """First run: name, relays, done. The relays are `relays`, or those
@@ -248,11 +247,44 @@ class Browser:
         self.click("add from pasted text")
         self.wait_for("added " + name)
 
+    def open_person(self, name):
+        """The page of the contact whose row on People mentions `name`."""
+        self.wait_until(
+            "const row = [...document.querySelectorAll('.row')]"
+            f".find(e => e.innerText.includes({json.dumps(name)}));"
+            "if (!row) return false; row.click(); return true;",
+            f"does not list {name}",
+        )
+        self.wait_for("shared with friends")
+
     def invite_link(self):
         """The invite link on this user's own page."""
+        return self.copied("copy invite link")
+
+    def my_code(self):
+        """This device's `ZINK:` code, from the same page."""
+        return self.copied("copy code")
+
+    def copied(self, label):
+        """What the button `label` on the user's code page copies. Headless
+        browsers have no clipboard to read back, so it is caught on the way."""
         self.click("Me")
-        self.wait_for("copy invite link")
-        return self.js("return document.querySelector('#invite-link').innerText")
+        self.wait_for("show my code")
+        self.click("show my code")
+        self.wait_for(label)
+        self.js(
+            "window.copied = null;"
+            "navigator.clipboard.writeText = async text => { window.copied = text; };"
+        )
+        self.click(label)
+        self.wait_until("return window.copied !== null", "copied nothing")
+        return self.js("return window.copied")
+
+    def open_settings(self):
+        self.click("Me")
+        self.wait_for("show my code")
+        self.click("settings")
+        self.wait_for("your relays")
 
     def address_must_be_bare(self):
         """An invite link's code is gone from the address bar once read."""
@@ -289,6 +321,42 @@ class Browser:
 
 
 
+def write_video(path, luma):
+    """One still picture, given by its brightness, as a video a camera could
+    have taken: YUV4MPEG2, 4:2:0, so a brightness plane, then two colour
+    planes at a quarter of its size, held at grey."""
+    width, height = CAMERA_SIZE
+    frame = b"FRAME\n" + luma + bytes([128]) * (width * height // 2)
+    with open(path, "wb") as video:
+        video.write(f"YUV4MPEG2 W{width} H{height} F10:1 Ip A1:1 C420jpeg\n".encode())
+        video.write(frame * 10)
+
+
+def film_relay_code(log, path):
+    """Write the first QR code a relay printed to its log, two modules to a
+    character, to `path` as a video."""
+    # Which modules, upper and lower, a character fills.
+    halves = {" ": (0, 0), "▀": (1, 0), "▄": (0, 1), "█": (1, 1)}
+    with open(log) as lines:
+        lines = iter(lines)
+        next(line for line in lines if "relay spec:" in line)
+        rows = []
+        for line in lines:
+            line = line.rstrip("\n")
+            if not line or set(line) - set(halves):
+                break
+            rows += [[halves[c][half] for c in line] for half in (0, 1)]
+    width, height = CAMERA_SIZE
+    scale = height // len(rows)
+    luma = bytearray(b"\xff" * (width * height))
+    paper = rows[0][0]
+    for y in range(len(rows) * scale):
+        for x in range(len(rows[0]) * scale):
+            if rows[y // scale][x // scale] != paper:
+                luma[y * width + x] = 0
+    write_video(path, bytes(luma))
+
+
 def short_key_of(code):
     """The device key a `ZINK:` code leads with, as the app abbreviates it:
     BORSH, so a two-byte version and a four-byte key count come first."""
@@ -314,9 +382,9 @@ bob.click("start chatting")
 bob.wait_for("+ new chat")
 if f"{closed_url} refused" not in bob.text():
     bob.fail("was not told that a relay refused him")
-bob.click("Me")
-bob.wait_for(RELAY)
-if CLOSED_RELAY in bob.text():
+bob.open_settings()
+bob.wait_for(RELAY_NAME)
+if bob.js(f"return [...document.querySelectorAll('.link-row')].some(e => e.innerText.includes({json.dumps(CLOSED_RELAY_NAME)}))"):
     bob.fail("kept a relay that refused him")
 bob.click("People")
 bob.wait_for("alice")
@@ -336,6 +404,17 @@ alice.click("cancel", selector=".scan-overlay button")
 alice.camera_must_be_off()
 if "❌" in alice.text():
     alice.fail("a cancelled scan reported an error")
+
+# And: so does one whose screen is left by the back button
+alice.click("scan QR")
+alice.wait_until("return !!document.querySelector('video')", "never showed the camera")
+alice.back()
+alice.wait_for("+ new chat")
+alice.camera_must_be_off()
+if "❌" in alice.text():
+    alice.fail("a scan left behind reported an error")
+alice.click("People")
+alice.wait_for("scan QR")
 alice.click("cancel")
 print("ok: a scan cancelled without a fuss")
 
@@ -369,10 +448,7 @@ alice.back()
 alice.wait_for("+ new chat")
 alice.click("People")
 alice.wait_for("+ add contact")
-alice.js(
-    "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
-)
-alice.wait_for("shared with friends")
+alice.open_person("bob")
 alice.back()
 alice.wait_for("+ add contact")
 alice.back()
@@ -381,10 +457,7 @@ alice.wait_for("+ new chat")
 # And: the page's own back button leaves no step behind for the browser's
 alice.click("People")
 alice.wait_for("+ add contact")
-alice.js(
-    "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
-)
-alice.wait_for("shared with friends")
+alice.open_person("bob")
 alice.click("back")
 alice.wait_for("+ add contact")
 alice.back()
@@ -406,9 +479,9 @@ alice.wait_for("+ add contact")
 alice.wait_until(BOB_ONLINE, "never showed bob as online")
 
 # When: bob turns his online marker off
-bob.click("Me")
+bob.open_settings()
 bob.wait_for("online marker")
-bob.click("don't show when i'm here")
+bob.js("document.querySelector('.tick input').click()")
 bob.wait_for("your contacts see no dot for you")
 
 # Then: it goes from alice's list without waiting out a timeout
@@ -464,6 +537,82 @@ carol.wait_for("added bob")
 carol.back()
 carol.wait_for("+ new chat")
 print("ok: an invite link asked before adding")
+
+# When: bob adds carol, and tells friends her name
+bob.js("location.href = arguments[0]", carol.invite_link())
+bob.wait_for("add carol?")
+bob.click("add to my people")
+bob.wait_for("added carol")
+bob.click("People")
+bob.wait_for("+ add contact")
+bob.open_person("carol")
+bob.click("shared with friends")
+bob.wait_for("what you share")
+bob.js("document.querySelector('.tick input').click()")
+bob.wait_for("sharing the name")
+
+# And: alice, to whom carol is a stranger who wrote, looks at who that is
+alice.click("Chats")
+alice.wait_for("who is this?")
+alice.click("who is this?")
+
+# Then: the page says so, has nothing to edit, and has asked nobody yet
+alice.wait_for("not a contact")
+alice.wait_for("ask them who they are")
+if "carol" in alice.text():
+    alice.fail("knew carol's name before asking anyone")
+if alice.js("return !!document.querySelector('[aria-label=edit]')"):
+    alice.fail("offers to edit a stranger")
+
+# And: the pages under it are there, without the acts that need a contact
+alice.click("device")
+alice.wait_for("fingerprint")
+if "this key isn't them anymore" in alice.text():
+    alice.fail("offers a contact's acts on a stranger's device")
+alice.back()
+alice.wait_for("not a contact")
+alice.click("what friends say")
+alice.wait_for("what friends tell you")
+if "what you share" in alice.text():
+    alice.fail("offers to share a stranger with friends")
+alice.back()
+alice.wait_for("not a contact")
+
+# When: she ignores carol, then asks her friends and carol after all, and
+# adds her
+alice.click("ignore")
+alice.wait_for("ignored")
+alice.wait_until(
+    "return ![...document.querySelectorAll('button')].some(b => b.innerText === 'ignore')",
+    "still offers to ignore an ignored stranger",
+)
+alice.click("who is this? — asks all your contacts")
+alice.wait_for("1 answer(s)")
+alice.click("ask them who they are — they'll know you asked")
+alice.wait_for("they answered")
+alice.wait_for("add as contact")
+alice.click("add as contact")
+
+# Then: the same page is a contact's, and leads back to the chats
+alice.wait_for("added carol")
+alice.wait_for("shared with friends")
+if "not a contact" in alice.text():
+    alice.fail("still calls carol a stranger")
+
+# And: bob's answer, the name he shares, is kept there
+alice.click("shared with friends")
+alice.wait_for("what friends tell you")
+alice.wait_for("calls them “carol”")
+print("ok: a stranger looked at, ignored, asked and added, with a friend's word on her")
+
+# When: she messages carol from her page
+alice.click("People")
+alice.wait_for("+ add contact")
+alice.open_person("carol")
+alice.click("message")
+
+# Then: it is the chat they already have
+alice.wait_for("hello alice, carol here")
 carol.quit()
 
 # Given: another bob
@@ -524,10 +673,7 @@ alice.wait_until(
 print("ok: a contact deleted from their page")
 
 # When: alice edits bob's name and photo from his page
-alice.js(
-    "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('bob')).click()"
-)
-alice.wait_for("shared with friends")
+alice.open_person("bob")
 alice.click("edit")
 alice.wait_for("only you see this")
 alice.fill("name", "robert")
@@ -554,7 +700,7 @@ alice.wait_for("+ add contact")
 
 # When: she edits her own profile, from the same button
 alice.click("Me")
-alice.wait_for("your relays")
+alice.wait_for("show my code")
 alice.click("edit")
 alice.wait_for("your contacts see this")
 alice.fill("name", "alicia")
@@ -565,19 +711,151 @@ alice.click("save")
 # Then: her page has all three, and her relays are as they were
 alice.wait_for("alicia")
 alice.wait_for("tablet")
-alice.wait_for(RELAY)
-alice.wait_for(CLOSED_RELAY)
 alice.wait_until("return !!document.querySelector('img.portrait')", "lost her new photo")
+alice.open_settings()
+alice.wait_for(RELAY_NAME)
+alice.wait_for(CLOSED_RELAY_NAME)
 print("ok: one edit button, for a contact and for herself")
+
+# When: she removes the relay that refuses everyone
+link_with_both = alice.invite_link()
+alice.open_settings()
+alice.click(CLOSED_RELAY_NAME)
+alice.wait_for(CLOSED_RELAY)
+alice.click("remove this relay")
+alice.click("⚠ confirm — remove this relay")
+
+# Then: it is gone at once, from her code too
+alice.wait_for("relay removed")
+alice.wait_for("your relays")
+alice.wait_until(f"return !document.body.innerText.includes({json.dumps(CLOSED_RELAY_NAME)})", "still lists the removed relay")
+if len(alice.invite_link()) >= len(link_with_both):
+    alice.fail("still hands out the removed relay")
+
+# When: she types it in again, once wrongly
+alice.open_settings()
+alice.click("add a relay")
+alice.wait_for("scan a relay QR")
+alice.fill("or paste a relay code", "not a relay")
+alice.click("add")
+alice.wait_for("❌")
+alice.fill("or paste a relay code", "ZINK-RELAY:" + CLOSED_RELAY)
+alice.click("add")
+
+# Then: only the real one is kept, next to the one she had
+alice.wait_for("relay added")
+alice.wait_for("your relays")
+alice.wait_for(CLOSED_RELAY_NAME)
+alice.wait_for(RELAY_NAME)
+if "not a relay" in alice.text():
+    alice.fail("kept a relay that is none")
+print("ok: a relay removed and added, each saved where it was done")
+
+# Given: a second device of alice's, whose camera sees a relay's code
+relay_on_camera = os.path.join(WORK, "relay.y4m")
+film_relay_code(os.path.join(WORK, "closed.log"), relay_on_camera)
+second = Browser("alice's laptop", camera_shows=relay_on_camera)
+second.set_up("alice laptop", relays=[RELAY])
+
+# When: she scans it, first where a device's code is wanted
+second.click("Me")
+second.wait_for("show my code")
+second.click("devices")
+second.click("link a device")
+second.click("scan its QR")
+second.wait_for("that's a relay's code")
+second.camera_must_be_off()
+second.open_settings()
+second.click("add a relay")
+second.click("scan a relay QR")
+
+# Then: the relay is hers
+second.wait_for("relay added")
+second.wait_for("your relays")
+second.wait_for(f":{CLOSED_RELAY_NAME.split(':')[1]}")
+second.camera_must_be_off()
+print("ok: a relay added by scanning the code it prints")
+
+# Given: that device's code
+second_code = second.my_code()
+
+# When: she links it from its code
+alice.click("Me")
+alice.wait_for("show my code")
+alice.click("devices")
+alice.wait_for("none linked yet")
+alice.click("link a device")
+alice.fill("or paste its code", second_code)
+alice.click("link from pasted code")
+
+# Then: nothing is linked before she has compared fingerprints
+alice.wait_for("is “alice laptop” your device?")
+second.click("Me")
+second.wait_for("show my code")
+second.click("devices")
+second.wait_for("this device")
+fingerprint = second.js("return document.querySelector('#record-text').innerText")
+if fingerprint not in alice.text():
+    alice.fail("does not show the fingerprint the other device shows")
+alice.click("yes, this is my device")
+alice.wait_for("linked")
+alice.wait_for("your other devices")
+alice.wait_for("alice laptop")
+
+# When: she unlinks it again
+alice.click("alice laptop")
+alice.wait_for("not yours any more?")
+alice.click("unlink")
+
+# Then: she has one device
+alice.wait_for("none linked yet")
+print("ok: a device linked by its code, and unlinked")
+
+# When: the second device links alice's in turn, and calls it compromised
+alices_code = alice.my_code()
+second.click("Me")
+second.wait_for("show my code")
+second.click("devices")
+second.click("link a device")
+second.fill("or paste its code", alices_code)
+second.click("link from pasted code")
+second.wait_for("is “alicia” your device?")
+second.click("yes, this is my device")
+second.wait_for("your other devices")
+second.click("alicia")
+second.wait_for("not yours any more?")
+second.click("mark compromised")
+second.click("⚠ confirm — mark compromised")
+
+# Then: it is no device of hers
+second.wait_for("marked compromised")
+second.wait_for("none linked yet")
+
+# When: she removes every relay
+second.open_settings()
+for port in (CLOSED_RELAY_NAME.split(":")[1], RELAY_NAME.split(":")[1]):
+    row = "[...document.querySelectorAll('.link-row')].find(e => e.innerText.includes(arguments[0]))"
+    second.js(f"{row}.click()", ":" + port)
+    second.wait_for("remove this relay")
+    second.click("remove this relay")
+    second.click("⚠ confirm — remove this relay")
+    second.wait_for("your relays")
+
+# Then: her page says what that means, and there is no code to show
+second.click("Me")
+second.wait_for("no relay yet")
+second.click("show my code")
+second.wait_for("no relay yet")
+if "❌" in second.text() or "copy code" in second.text():
+    second.fail("offers a code nobody could write to")
+second.quit()
+print("ok: a device called compromised, and the last relay removed")
 
 # When: alice ticks what friends may hear about robert, and unticks one
 TICKED = "return [...document.querySelectorAll('.tick')].map(t => t.innerText.trim() + ':' + t.firstElementChild.checked)"
 alice.click("People")
 alice.wait_for("+ add contact")
-alice.js(
-    "[...document.querySelectorAll('.row')].find(e => e.innerText.includes('robert')).click()"
-)
-alice.wait_for("shared with friends")
+alice.open_person("robert")
 alice.click("shared with friends")
 alice.wait_for("what you share")
 alice.js("document.querySelectorAll('.tick input')[0].click()")
@@ -646,7 +924,7 @@ for name, (old, new) in deploy.items():
     with open(path, "w") as file:
         file.write(text.replace(old, new))
 alice.click("Me")
-alice.wait_for("your relays")
+alice.wait_for("show my code")
 alice.reload()
 alice.wait_for("+ new chat")
 # (Reloaded on Me: it starts on Chats, at the first entry of its history.)

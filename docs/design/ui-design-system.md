@@ -151,7 +151,9 @@ structurally).
   **draft chat** — empty history, a line naming that the first send starts the
   conversation, and links to the existing conversations with exactly those
   people (discovery, never auto-routing: a new chat is always a *new*
-  conversation; several per participant set is a feature, groups.md §3). The
+  conversation; several per participant set is a feature, groups.md §3; the
+  exception is **message** on a person page, which opens the latest chat with
+  exactly them if there is one, because that is what the word promises). The
   draft reuses the one composer, so a first message can do anything a reply
   can. Inside a chat, the header is tappable → a **members panel**: current
   membership (unknown keys as honest short hex), adding people via the picker
@@ -168,8 +170,9 @@ structurally).
 - **People** — *"who do I know?"* Just the contact list + a **+** (scan / paste
   / pair as focused sub-flows). Tapping a person opens their **person page**
   (below).
-- **Me** — *"who am I, and how do I reach the world?"* Name, avatar, my QR, my
-  linked devices (with directional recognition, §1), and my relays. Relays are
+- **Me** — *"who am I, and how do I reach the world?"* Name and avatar, and a
+  tap further in: my code, my linked devices (with directional recognition,
+  §1), and settings, my relays among them. Relays are
   **first-class and user-visible** (multi-relay out of the box) but surfaced
   gently — a friendly list framed socially ("where your messages wait when you're
   offline"). **No hard-coded default relay:** the user provides at least one
@@ -198,6 +201,16 @@ anymore"), shared with friends (both directions), and more (merge, delete).
 The three layers of §1 stay apart by place: my lens is the front, their claim
 the line under the name and the device pages, friends' views their own page.
 A warning never moves off the front.
+
+**Me is the same page, with my code where a contact has message**
+(`app/ui/src/me.rs`). The code screen has the QR, copy invite link and copy
+code; showing it changes nothing. Devices has this device's fingerprint, the
+others, and linking one more, where nothing is signed before the fingerprint
+has been confirmed. Settings (the sliders button) has the online marker, the
+browser's notification permission, and the relays: each listed by its host,
+with the full spec on its own page. A change is saved where it is made. The
+front keeps what needs attention: having no relay, and a browser that may
+evict the key.
 
 **Every rendered identifier navigates to the person page** (project 7 S4):
 chat sender lines, members-panel rows, and wild-key rows tap through to the

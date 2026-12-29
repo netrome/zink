@@ -9,11 +9,14 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use serde::de::IgnoredAny;
-use zink_app_dto::{DeviceCard, Key, LabelConflict, PersonInfo, PersonPage, PersonRef};
+use zink_app_dto::{
+    Conversation, DeviceCard, Key, LabelConflict, PersonInfo, PersonPage, PersonRef,
+};
 
 use crate::icons::{self, IconButton};
 use crate::nav::{View, Whom};
-use crate::profile::{LinkRow, ProfileHeader};
+use crate::profile::ProfileHeader;
+use crate::widgets::LinkRow;
 use crate::{avatar_data_url, invoke};
 pub(crate) use sections::SectionView;
 use stranger::StrangerActs;
@@ -89,6 +92,32 @@ impl Loaded {
             }
             self.shell.reload.run(());
             self.load().await;
+        });
+    }
+
+    /// Go where a message to them alone is written: the latest chat with
+    /// exactly them, or a new one if there is none.
+    fn message(self, to: PersonRef) {
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args<'a> {
+                to: [&'a str; 1],
+            }
+            let args = Args { to: [&to.id] };
+            let chats = match invoke::invoke::<Vec<Conversation>>("conversations_with", &args).await
+            {
+                Ok(chats) => chats,
+                Err(e) => return self.shell.err.run((e,)),
+            };
+            // The user may have left the page meanwhile.
+            if self.page.try_get_untracked().is_none() {
+                return;
+            }
+            let view = match chats.into_iter().next() {
+                Some(Conversation { id, label, .. }) => View::Chat { id, label },
+                None => View::Draft { to: vec![to] },
+            };
+            self.shell.open.run((view,));
         });
     }
 
@@ -205,7 +234,7 @@ pub(crate) fn PersonView(target: PageTarget, shell: Shell) -> impl IntoView {
                                     />
                                     <div class="profile-actions">
                                         <button on:click=move |_| {
-                                            shell.open.run((View::Draft { to: vec![to.clone()] },))
+                                            loaded.message(to.clone())
                                         }>"message"</button>
                                     </div>
                                     <Warnings warnings=warnings loaded=loaded />

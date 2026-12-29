@@ -13,7 +13,7 @@ use zink_app_dto::{
 use super::{ByKey, Loaded, PageTarget, Section, Shell, device_name};
 use crate::chats::ConversationRow;
 use crate::nav::View;
-use crate::profile::{LinkRow, TopBar};
+use crate::widgets::{ConfirmButton, LinkRow, Tick, TopBar, short_key};
 use crate::{image, invoke};
 
 #[component]
@@ -159,8 +159,8 @@ fn Devices(devices: Vec<DeviceCard>, loaded: Loaded) -> impl IntoView {
         .map(|card| {
             let name = device_name(&card);
             let detail = match card.disavowals.is_empty() {
-                true => short(&card.key),
-                false => format!("⚠ {}", short(&card.key)),
+                true => short_key(&card.key),
+                false => format!("⚠ {}", short_key(&card.key)),
             };
             view! {
                 <LinkRow
@@ -171,11 +171,6 @@ fn Devices(devices: Vec<DeviceCard>, loaded: Loaded) -> impl IntoView {
             }
         })
         .collect::<Vec<_>>()
-}
-
-/// A key as it is abbreviated everywhere.
-fn short(key: &Key) -> String {
-    format!("{}…", key.0.chars().take(8).collect::<String>())
 }
 
 /// One device: what it claims, what links it to the person, its key, where
@@ -335,36 +330,6 @@ fn NotThem(key: String, can_split: bool, loaded: Loaded) -> impl IntoView {
     }
 }
 
-/// A destructive act: the first tap arms it, the second does it.
-/// Armed-forever is a footgun (S4), so an untouched confirm disarms itself.
-#[component]
-fn ConfirmButton(
-    label: &'static str,
-    confirm: &'static str,
-    act: impl Fn() + Send + 'static,
-) -> impl IntoView {
-    let armed = RwSignal::new(false);
-    let press = move |_| {
-        if armed.get_untracked() {
-            armed.set(false);
-            return act();
-        }
-        armed.set(true);
-        set_timeout(
-            // The page may be gone by then, and its signals with it.
-            move || {
-                let _ = armed.try_set(false);
-            },
-            std::time::Duration::from_secs(4),
-        );
-    };
-    view! {
-        <button class="danger" on:click=press>
-            {move || if armed.get() { confirm } else { label }}
-        </button>
-    }
-}
-
 // ── friends ──
 
 /// What I tell friends who ask me about them. Each is published by its
@@ -433,20 +398,6 @@ fn Told(page: PersonPage, loaded: Loaded) -> impl IntoView {
                     />
                 }
             })}
-    }
-}
-
-#[component]
-fn Tick(label: String, ticked: bool, change: impl Fn(bool) + Send + 'static) -> impl IntoView {
-    view! {
-        <label class="tick">
-            <input
-                type="checkbox"
-                prop:checked=ticked
-                on:change=move |ev| change(event_target_checked(&ev))
-            />
-            {label}
-        </label>
     }
 }
 

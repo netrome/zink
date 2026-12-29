@@ -8,14 +8,8 @@
 //! where a web app lives, and offers no link until it has been.
 
 use leptos::prelude::*;
-use leptos::task::spawn_local;
-use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = ["navigator", "clipboard"], js_name = writeText, catch)]
-    async fn write_to_clipboard(text: &str) -> Result<JsValue, JsValue>;
-}
+use crate::person::Shell;
 
 /// The link that opens the web app at `web_app` with `code` to add.
 /// `None` when `web_app` is not a web address.
@@ -30,7 +24,7 @@ pub(crate) fn link(web_app: &str, code: &str) -> Option<String> {
 
 /// Where the web app lives: this very page.
 #[cfg(feature = "web")]
-fn web_app() -> Option<String> {
+pub(crate) fn web_app() -> Option<String> {
     let location = window().location();
     Some(format!(
         "{}{}",
@@ -46,7 +40,7 @@ const WEB_APP_KEY: &str = "zink.web-app";
 
 /// Where the web app lives: wherever the user said, if they have.
 #[cfg(not(feature = "web"))]
-fn web_app() -> Option<String> {
+pub(crate) fn web_app() -> Option<String> {
     window().local_storage().ok()??.get_item(WEB_APP_KEY).ok()?
 }
 
@@ -67,12 +61,8 @@ fn remember_web_app(address: Option<&str>) -> Result<(), String> {
 
 /// The web app's address, asked for where it is not known.
 #[cfg(not(feature = "web"))]
-fn web_app_setting(
-    web_app: RwSignal<Option<String>>,
-    ok: impl Fn(&str) + Copy + Send + 'static,
-    err: impl Fn(String) + Copy + Send + 'static,
-) -> impl IntoView {
-    let typed = RwSignal::new(web_app.get_untracked().unwrap_or_default());
+pub(crate) fn web_app_setting(shell: Shell) -> impl IntoView {
+    let typed = RwSignal::new(web_app().unwrap_or_default());
     let save = move |_| {
         let address = typed.get_untracked().trim().to_string();
         let address = (!address.is_empty()).then_some(address);
@@ -80,24 +70,20 @@ fn web_app_setting(
             .as_deref()
             .is_some_and(|address| link(address, "").is_none())
         {
-            return err("that's not a web address (https://…)".into());
+            return shell
+                .err
+                .run(("that's not a web address (https://…)".to_string(),));
         }
         match remember_web_app(address.as_deref()) {
-            Ok(()) => {
-                ok(if address.is_some() {
-                    "saved — your invite link is above"
-                } else {
-                    "removed"
-                });
-                web_app.set(address);
-            }
-            Err(e) => err(e),
+            Ok(()) => shell.ok.run(("saved".to_string(),)),
+            Err(e) => shell.err.run((e,)),
         }
     };
     view! {
+        <h3>"invite links"</h3>
         <div class="dim">
-            "an invite link opens zink's web app with your code. \
-             where is the web app you'd send friends to? (optional)"
+            "a link opens zink's web app with your code. where is the web app \
+             you'd send friends to?"
         </div>
         <input
             placeholder="https://…"
@@ -105,57 +91,14 @@ fn web_app_setting(
             on:input=move |ev| typed.set(event_target_value(&ev))
         />
         <button class="secondary" on:click=save>
-            "save web app address"
+            "save"
         </button>
     }
 }
 
+/// The web shell is the web app, and knows where it is.
 #[cfg(feature = "web")]
-fn web_app_setting(
-    _web_app: RwSignal<Option<String>>,
-    _ok: impl Fn(&str) + Copy + Send + 'static,
-    _err: impl Fn(String) + Copy + Send + 'static,
-) -> impl IntoView {
-}
-
-/// The invite link for `code`, shown in full with a button that copies it.
-/// The text stays on screen because a webview may refuse the clipboard.
-#[component]
-pub(crate) fn InviteLink(
-    code: String,
-    ok: impl Fn(&str) + Copy + Send + 'static,
-    err: impl Fn(String) + Copy + Send + 'static,
-) -> impl IntoView {
-    let web_app = RwSignal::new(web_app());
-    view! {
-        {move || {
-            let link = web_app.get().and_then(|web_app| link(&web_app, &code))?;
-            let copied = link.clone();
-            let copy = move |_| {
-                let link = copied.clone();
-                spawn_local(async move {
-                    match write_to_clipboard(&link).await {
-                        Ok(_) => ok("invite link copied"),
-                        Err(_) => err("could not copy it — select the link instead".into()),
-                    }
-                });
-            };
-            Some(
-                view! {
-                    <div class="dim">
-                        "or send a friend this link: it opens zink in their browser, \
-                         ready to add you"
-                    </div>
-                    <div id="invite-link">{link}</div>
-                    <button class="secondary" on:click=copy>
-                        "copy invite link"
-                    </button>
-                },
-            )
-        }}
-        {web_app_setting(web_app, ok, err)}
-    }
-}
+pub(crate) fn web_app_setting(_shell: Shell) -> impl IntoView {}
 
 #[cfg(test)]
 #[allow(non_snake_case)]

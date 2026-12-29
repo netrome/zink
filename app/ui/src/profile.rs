@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::IgnoredAny;
 use zink_app_dto::{AppState, PersonPage};
 
-use crate::icons::{self, Glyph, IconButton};
+use crate::icons::{self, IconButton};
 use crate::nav::Whom;
 use crate::{NoArgs, avatar_data_url, image, invoke};
 
@@ -37,42 +37,6 @@ pub(crate) fn ProfileHeader(
                     })}
             </div>
             {line.map(|line| view! { <div class="dim">{line}</div> })}
-        </div>
-    }
-}
-
-/// A row that leads to a page further in.
-#[component]
-pub(crate) fn LinkRow(
-    #[prop(into)] name: String,
-    /// What can be said already, at the row's end.
-    #[prop(optional, into)]
-    detail: String,
-    press: impl Fn() + Send + 'static,
-) -> impl IntoView {
-    view! {
-        <button class="link-row" on:click=move |_| press()>
-            <span>{name}</span>
-            <span class="dim">{detail}</span>
-            <Glyph icon=icons::FORWARD />
-        </button>
-    }
-}
-
-/// The top of a page further in: the way back, what it is, whose.
-#[component]
-pub(crate) fn TopBar(
-    title: Signal<String>,
-    subtitle: Signal<String>,
-    back: impl Fn() + Send + 'static,
-) -> impl IntoView {
-    view! {
-        <div class="top-bar">
-            <IconButton icon=icons::BACK name="back" press=back />
-            <div>
-                <h2>{move || title.get()}</h2>
-                <div class="dim">{move || subtitle.get()}</div>
-            </div>
         </div>
     }
 }
@@ -293,6 +257,35 @@ async fn load(whom: &Whom) -> Result<Stored, String> {
     }
 }
 
+/// What `set_profile` saves, which it does whole: to change one part, read
+/// it, change that, and save it.
+#[derive(Serialize)]
+pub(crate) struct Profile {
+    pub name: String,
+    pub relays: Vec<String>,
+    /// Empty keeps the stored one.
+    pub device_label: String,
+}
+
+pub(crate) async fn stored_profile() -> Result<Profile, String> {
+    let me = invoke::invoke::<AppState>("app_state", &NoArgs {}).await?;
+    Ok(Profile {
+        name: me.name.unwrap_or_default(),
+        relays: me.relays,
+        device_label: me.device_label.unwrap_or_default(),
+    })
+}
+
+pub(crate) async fn save_profile(profile: &Profile) -> Result<(), String> {
+    let outcome = invoke::invoke::<IgnoredAny>("set_profile", profile).await;
+    // Without a relay the profile is saved, and what fails is making the
+    // code to show for it.
+    if profile.relays.is_empty() {
+        return Ok(());
+    }
+    outcome.map(|_| ())
+}
+
 async fn save_me(
     before: &Stored,
     name: &str,
@@ -303,26 +296,10 @@ async fn save_me(
     // An empty label keeps the current one, so clearing it is no change.
     let relabelled = !device_label.is_empty() && device_label != label_before;
     if name != before.name || relabelled {
-        #[derive(Serialize)]
-        struct Args<'a> {
-            name: &'a str,
-            relays: &'a [String],
-            device_label: &'a str,
-        }
-        // The profile is saved whole. The relays are not this screen's to
-        // change, so they go back as they are stored now.
-        let me = invoke::invoke::<AppState>("app_state", &NoArgs {}).await?;
-        let args = Args {
-            name,
-            relays: &me.relays,
-            device_label,
-        };
-        let outcome = invoke::invoke::<IgnoredAny>("set_profile", &args).await;
-        // Without a relay the profile is saved, and what fails is making
-        // the code to show for it.
-        if !me.relays.is_empty() {
-            outcome?;
-        }
+        let mut profile = stored_profile().await?;
+        profile.name = name.to_string();
+        profile.device_label = device_label.to_string();
+        save_profile(&profile).await?;
     }
     if let PhotoEdit::Set(image) = photo {
         #[derive(Serialize)]

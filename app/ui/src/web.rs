@@ -207,28 +207,18 @@ pub fn OpenElsewhere() -> impl IntoView {
     }
 }
 
-/// What a browser user should know and can do about this browser's two
-/// soft spots: storage it may evict, and notifications it will not show
-/// unasked. Renders nothing when both are settled.
+/// This browser may evict the app's storage, the key included: what a user
+/// should know, and can do. Renders nothing once it has promised not to.
 #[component]
-pub fn BrowserSetup() -> impl IntoView {
+pub fn StorageNotice() -> impl IntoView {
     let storage = RwSignal::new(None::<Persistence>);
     let asked_storage = RwSignal::new(false);
-    let notifications = RwSignal::new(Notification::permission());
     spawn_local(async move { storage.set(Some(browser_keystore::persistence().await)) });
-    // Both requests may prompt, so both wait for a click.
+    // The request may prompt, so it waits for a click.
     let keep = move |_| {
         spawn_local(async move {
             storage.set(Some(browser_keystore::request_persistence().await));
             asked_storage.set(true);
-        });
-    };
-    let allow = move |_| {
-        spawn_local(async move {
-            if let Ok(asking) = Notification::request_permission() {
-                let _ = JsFuture::from(asking).await;
-            }
-            notifications.set(Notification::permission());
         });
     };
     view! {
@@ -266,18 +256,32 @@ pub fn BrowserSetup() -> impl IntoView {
                 )
             }
         }}
+    }
+}
+
+/// Browsers show no notification unasked. Renders nothing once allowed.
+#[component]
+pub fn NotificationSetting() -> impl IntoView {
+    let notifications = RwSignal::new(Notification::permission());
+    // The request prompts, so it waits for a click.
+    let allow = move |_| {
+        spawn_local(async move {
+            if let Ok(asking) = Notification::request_permission() {
+                let _ = JsFuture::from(asking).await;
+            }
+            notifications.set(Notification::permission());
+        });
+    };
+    view! {
         {move || match notifications.get() {
             NotificationPermission::Default => {
                 Some(
                     view! {
-                        <div class="panel">
-                            <p class="dim">
-                                "Notifications are off. zink can only show them while it is open."
-                            </p>
-                            <button class="secondary" on:click=allow>
-                                "turn on notifications"
-                            </button>
-                        </div>
+                        <h3>"notifications"</h3>
+                        <div class="dim">"zink can only show them while it is open"</div>
+                        <button class="secondary" on:click=allow>
+                            "turn on notifications"
+                        </button>
                     }
                         .into_any(),
                 )
@@ -285,9 +289,10 @@ pub fn BrowserSetup() -> impl IntoView {
             NotificationPermission::Denied => {
                 Some(
                     view! {
-                        <p class="dim">
-                            "Notifications are blocked for this site in the browser's settings."
-                        </p>
+                        <h3>"notifications"</h3>
+                        <div class="dim">
+                            "blocked for this site in the browser's settings"
+                        </div>
                     }
                         .into_any(),
                 )

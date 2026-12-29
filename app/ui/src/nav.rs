@@ -10,6 +10,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsValue;
 use zink_app_dto::{Key, PersonRef};
 
+use crate::me::MeSection;
 use crate::person::{PageTarget, Section};
 
 /// Which screen is showing. `Chat` carries its label so the header doesn't
@@ -43,6 +44,10 @@ pub(crate) enum View {
         section: Section,
     },
     Me,
+    /// A page under Me.
+    Mine {
+        section: MeSection,
+    },
     /// Changing a profile's name and photo.
     Edit {
         whom: Whom,
@@ -70,9 +75,11 @@ impl View {
         match self {
             View::Chats => Parent::Outside,
             View::Chat { .. } | View::Draft { .. } | View::People | View::Me => Parent::Chats,
-            View::Person { .. } | View::Key { .. } | View::Section { .. } | View::Edit { .. } => {
-                Parent::Opener
-            }
+            View::Person { .. }
+            | View::Key { .. }
+            | View::Section { .. }
+            | View::Mine { .. }
+            | View::Edit { .. } => Parent::Opener,
         }
     }
 }

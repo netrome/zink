@@ -327,7 +327,7 @@ impl<E: Edge> Commands<E> {
             .ok_or("record has no keys".to_string())?;
         Ok(RecordPreview {
             name: record.self_claimed_name().map(str::to_string),
-            key: key_dto(&key),
+            key: key_dto(key),
         })
     }
 

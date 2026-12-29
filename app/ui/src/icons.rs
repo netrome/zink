@@ -10,6 +10,10 @@ pub(crate) struct Icon(&'static str);
 
 pub(crate) const BACK: Icon = Icon("M15 5l-7 7 7 7");
 pub(crate) const FORWARD: Icon = Icon("M9 5l7 7-7 7");
+/// Two sliders, each with its knob.
+pub(crate) const SETTINGS: Icon = Icon(
+    "M4 8h8M18 8h2M12 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M4 16h2M12 16h8M6 16a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+);
 pub(crate) const EDIT: Icon = Icon("M4 20l1-4L16 5l3 3L8 19zM13.5 7.5l3 3");
 
 /// The drawing itself, for beside a text that says what it means.

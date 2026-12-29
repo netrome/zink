@@ -39,10 +39,10 @@ conversation id along with a notification.
 | Lens tabs | Removed. My lens is the page itself, their claim is the line under the name (per device on its page), and friends' views move to *Shared with friends*. The three layers stay visually separate, as ui-design-system.md §1 requires. |
 | Shared with friends | Both directions: what I share about them (name, photo), and what each friend tells me, with the per-friend ask. The line saying the friend will know I asked stays next to the ask. |
 | Devices | A list, then a page per device: fingerprint, claims, link evidence, relays and override, split, "this key isn't them anymore". On Me: this device's fingerprint, linked devices, link / unlink / mark compromised. |
-| Me settings (⚙) | Online marker and relays, plus the browser notices. A relay shows as its host; the full spec is one tap down. |
+| Me settings (⚙) | Online marker and relays, plus the browser's notification permission, and in the native app the web app's address for invite links. A relay shows as its host; the full spec is one tap down. |
 | QR | Its own screen, on Me only: the code, copy invite link, copy code. The raw text is not printed. Opening it saves nothing. |
 | Saving | Each edit saves where it is made. The "save & show my code" button goes, and a relay is saved when it is added or removed. `set_profile` takes name and relays together, so each screen sends the stored value for the part it does not edit. |
-| What stays on the front | Whatever needs a decision or attention: disavowal warnings, a sibling's conflicting rename, no home relay, a stranger's add / ignore / ask. Moving a warning one tap down would hide it. |
+| What stays on the front | Whatever needs a decision or attention: disavowal warnings, a sibling's conflicting rename, no home relay, a browser that may evict the key, a stranger's add / ignore / ask. Moving a warning one tap down would hide it. |
 | Back | The app writes browser history as it navigates, and the system back button follows it. Tauri's Android shell already sends back to the webview's history; today there is none, so back leaves the app. From a subpage back goes to its parent, from a chat, People or Me to Chats, from Chats out of the app. The on-screen ‹ does the same thing. |
 | Under the hood | A *Diagnostics* page, last in ⚙, in every build and for everyone. Nothing in the normal flow points at it or notifies about it. |
 | Wake notification | Removed. It appears in debug builds only; the same line is already written to `kotlin-diag.log`, which Diagnostics shows. |
@@ -70,12 +70,17 @@ controls by their text, so each slice updates the steps it moves.
   *(`app/ui/src/person.rs` is the front, `person/` the pages under it. With
   one device its row goes straight to it, without the list. Sharing is
   ticks, one per thing shared. A stranger's page has "what friends say".
-  **message** opens a draft, which lists the chats already had. Run in
-  `web/e2e`; merge and split in a one-off run; the stranger's page and a
-  friend's answers only compile. Not on a phone.)*
-- [ ] **S4 · Me: settings, devices, QR.** The ⚙ page, Me's Devices page and
+  **message** opens the latest one-to-one chat, or a draft if there is
+  none. Run in `web/e2e`, the stranger's page and a friend's answer
+  included; merge and split in a one-off run. Not on a phone.)*
+- [x] **S4 · Me: settings, devices, QR.** 2026-12-29. The ⚙ page, Me's Devices page and
   the QR screen; edits save where they are made. *Done when:* adding a relay
   by typing and by scanning, and linking a device, work from their new homes.
+  *(`app/ui/src/me.rs` is the front, `me/` the pages under it. The camera
+  scan is one module now, `scanner.rs`, and leaving a screen ends its scan.
+  Run in `web/e2e`, where the camera sees the code a real relay prints; a
+  device is linked there by pasted code. The web app
+  address, a setting of the native app, is not run by a test. Not on a phone.)*
 - [ ] **S5 · Diagnostics.** App version, this device's key, relays in full,
   recent wakes, and the tail of the log with a copy button. Removes the wake
   notification and its channel. *Done when:* a wake on the phone posts only
@@ -118,6 +123,13 @@ controls by their text, so each slice updates the steps it moves.
   a contact's dot came back 63 s after a page reload, against a 30 s ping
   interval. Seen while testing S1, not caused by it, and not looked into.
 
+- **Asking a friend about a contact for the first time.** The ask on *Shared
+  with friends* is only there for friends who have already told me something,
+  so for a contact added directly there is nobody to ask. As before this
+  project.
+- **A removed relay is listened to until the app restarts.** Its live
+  subscription is never stopped.
+- **What message opens** could be a setting: the latest chat, or a new one.
 - **Introducing a contact.** Share Bob's code from his profile. A record is
   per device, and its relay list is unsigned, so whoever scans it trusts the
   sharer for the key and the route.

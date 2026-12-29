@@ -16,8 +16,10 @@ mod people;
 mod person;
 mod picker;
 mod profile;
+mod scanner;
 #[cfg(feature = "web")]
 mod web;
+mod widgets;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -26,7 +28,7 @@ use serde::Serialize;
 use chat::ChatView;
 use chats::ChatsView;
 use draft::DraftChatView;
-use me::MeView;
+use me::{MeSectionView, MeView};
 use nav::{Nav, View, Whom};
 use onboarding::OnboardingView;
 use people::PeopleView;
@@ -61,15 +63,23 @@ pub fn start() {
     });
 }
 
-/// The browser-only notices (evictable storage, notification permission);
-/// nothing in the native app, which has neither limit.
+/// What only a browser needs said or asked; nothing in the native app,
+/// which has neither limit.
 #[cfg(feature = "web")]
-fn browser_setup() -> impl IntoView {
-    view! { <web::BrowserSetup /> }
+fn storage_notice() -> impl IntoView {
+    view! { <web::StorageNotice /> }
 }
 
 #[cfg(not(feature = "web"))]
-fn browser_setup() -> impl IntoView {}
+fn storage_notice() -> impl IntoView {}
+
+#[cfg(feature = "web")]
+fn notification_setting() -> impl IntoView {
+    view! { <web::NotificationSetting /> }
+}
+
+#[cfg(not(feature = "web"))]
+fn notification_setting() -> impl IntoView {}
 
 #[derive(Serialize)]
 struct NoArgs {}
@@ -106,7 +116,6 @@ fn App() -> impl IntoView {
     // Screen state that must survive a tab bounce (S4, U8): views remount
     // on every switch, so anything half-typed lives up here, in
     // App-lifetime signals the views receive.
-    let me_form = me::MeForm::default();
     let new_chat_picker = chats::NewChatPicker::default();
     let add_contact_form = people::AddContactForm::default();
     // Half-typed replies, keyed by conversation.
@@ -203,7 +212,7 @@ fn App() -> impl IntoView {
                 messages.set(Vec::new());
                 load_messages(id.clone());
             }
-            View::People | View::Me => load_state(),
+            View::People | View::Me | View::Mine { .. } => load_state(),
             View::Draft { .. }
             | View::Person { .. }
             | View::Key { .. }
@@ -272,7 +281,6 @@ fn App() -> impl IntoView {
     let start_draft = move |to: Vec<PersonRef>| nav.open(View::Draft { to });
     let open_person = move |id: String| nav.open(View::Person { id });
     let open_key = move |key: Key| nav.open(View::Key { key });
-    let open_edit = move |whom: Whom| nav.open(View::Edit { whom });
     let shell = person::Shell {
         open: Callback::new(move |(view,): (View,)| nav.open(view)),
         back: Callback::new(move |()| nav.back()),
@@ -389,15 +397,9 @@ fn App() -> impl IntoView {
                 <SectionView of=of section=section shell=shell />
             }
             .into_any(),
-            View::Me => view! {
-                <MeView
-                    state=state
-                    reload=load_state
-                    form=me_form
-                    open_edit=open_edit
-                    ok=ok
-                    err=err
-                />
+            View::Me => view! { <MeView state=state shell=shell /> }.into_any(),
+            View::Mine { section } => view! {
+                <MeSectionView section=section state=state shell=shell />
             }
             .into_any(),
             View::Edit { whom } => view! {
@@ -442,7 +444,10 @@ fn App() -> impl IntoView {
             </button>
             <button
                 class:active=move || {
-                    matches!(view.get(), View::Me | View::Edit { whom: Whom::Me })
+                    matches!(
+                        view.get(),
+                        View::Me | View::Mine { .. } | View::Edit { whom: Whom::Me }
+                    )
                 }
                 on:click=move |_| nav.open(View::Me)
             >
@@ -452,15 +457,6 @@ fn App() -> impl IntoView {
             }
                 .into_any()
         }}
-    }
-}
-
-/// Forward a scan failure unless it's the user's own cancel — the plugin
-/// rejects with exactly "cancelled" (Android and iOS alike), and a cancel
-/// deserves no red banner (S4).
-fn scan_failed(err: impl Fn(String), e: String) {
-    if !e.contains("cancelled") {
-        err(e);
     }
 }
 

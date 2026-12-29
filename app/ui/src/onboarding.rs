@@ -6,7 +6,8 @@ use zink_app_dto::{
     is_contact_code,
 };
 
-use crate::{NoArgs, image, invoke};
+use crate::scanner::{ScanOverlay, Scanner};
+use crate::{image, invoke};
 
 /// First-run onboarding (U7): a calm name → relay → your-code sequence, one
 /// question per step and no tab bar, replacing the drop-into-the-full-Me-screen
@@ -52,12 +53,12 @@ pub(crate) fn OnboardingView(
     state: RwSignal<Option<AppState>>,
     /// A friend's code that arrived by invite link (S10).
     invite: RwSignal<Option<String>>,
-    reload: impl Fn() + Copy + Send + 'static,
-    on_done: impl Fn() + Copy + Send + 'static,
+    reload: impl Fn() + Copy + Send + Sync + 'static,
+    on_done: impl Fn() + Copy + Send + Sync + 'static,
     /// Setup ended by joining a friend, the person they were added as: the next
     /// thing to do is write to them.
-    on_joined: impl Fn(PersonRef) + Copy + Send + 'static,
-    err: impl Fn(String) + Copy + Send + 'static,
+    on_joined: impl Fn(PersonRef) + Copy + Send + Sync + 'static,
+    err: impl Fn(String) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let step = RwSignal::new(if invite.with_untracked(Option::is_some) {
         OnboardStep::Join
@@ -224,64 +225,20 @@ pub(crate) fn OnboardingView(
         relays.update(|list| list.retain(|relay| relay != &value));
     };
 
-    // The relay scan (R4 in onboarding): the camera renders behind the
-    // webview, so the `scanning` class makes the page transparent and the
-    // overlay keeps a way out — same plumbing as `MeView` / `PeopleView`.
-    let scanning = RwSignal::new(false);
-    Effect::new(move |_| {
-        if let Some(root) = document().document_element() {
-            root.set_class_name(if scanning.get() { "scanning" } else { "" });
-        }
-    });
-    let scan = move |_| {
-        scanning.set(true);
-        spawn_local(async move {
-            #[derive(Serialize)]
-            struct ScanArgs {
-                windowed: bool,
-                formats: Vec<&'static str>,
+    // A relay's code (R4) or a friend's, whose relays can be ours too.
+    let scanner = Scanner::new(
+        move |code| {
+            if code.trim().starts_with(RELAY_QR_PREFIX) {
+                stage_relay(&code);
+            } else if is_contact_code(&code) {
+                take_friend(code, false);
+            } else {
+                err("that's not a zink code".into());
             }
-            #[derive(serde::Deserialize)]
-            struct Scanned {
-                content: String,
-            }
-            if let Err(e) = invoke::invoke::<serde::de::IgnoredAny>(
-                "plugin:barcode-scanner|request_permissions",
-                &NoArgs {},
-            )
-            .await
-            {
-                scanning.set(false);
-                return err(e);
-            }
-            let args = ScanArgs {
-                windowed: true,
-                formats: vec!["QR_CODE"],
-            };
-            let result = invoke::invoke::<Scanned>("plugin:barcode-scanner|scan", &args).await;
-            scanning.set(false);
-            match result {
-                Ok(scanned) if scanned.content.trim().starts_with(RELAY_QR_PREFIX) => {
-                    stage_relay(&scanned.content);
-                }
-                Ok(scanned) if is_contact_code(&scanned.content) => {
-                    take_friend(scanned.content, false)
-                }
-                Ok(_) => err("that's not a zink code".into()),
-                Err(e) => crate::scan_failed(err, e),
-            }
-        });
-    };
-    let cancel_scan = move |_| {
-        spawn_local(async move {
-            // Rejects the pending scan invoke, which resets `scanning`.
-            let _ = invoke::invoke::<serde::de::IgnoredAny>(
-                "plugin:barcode-scanner|cancel",
-                &NoArgs {},
-            )
-            .await;
-        });
-    };
+        },
+        err,
+    );
+    let scan = move |_| scanner.start();
 
     let finish = move |_| {
         let (name, relays) = (name.get_untracked(), relays.get_untracked());
@@ -586,20 +543,7 @@ pub(crate) fn OnboardingView(
                         .into_any()
                 }
             }}
-            {move || {
-                scanning
-                    .get()
-                    .then(|| {
-                        view! {
-                            <div class="scan-overlay">
-                                <span>"point the camera at a relay's or a friend's QR"</span>
-                                <button class="secondary" on:click=cancel_scan>
-                                    "cancel"
-                                </button>
-                            </div>
-                        }
-                    })
-            }}
+            <ScanOverlay scanner=scanner hint="point the camera at a relay's or a friend's QR" />
         </main>
     }
 }

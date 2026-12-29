@@ -8,6 +8,7 @@ use zink_app_dto::{
     SiblingOffer,
 };
 
+use crate::scanner::{ScanOverlay, Scanner};
 use crate::{NoArgs, avatar_data_url, invoke};
 
 /// The R1 detour: a scanned/pasted record that belongs to an existing
@@ -45,7 +46,7 @@ struct PendingAdd {
 pub(crate) fn SameName(
     name: String,
     people: Vec<PersonRef>,
-    choose: impl Fn(Option<String>) + Copy + Send + 'static,
+    choose: impl Fn(Option<String>) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     view! {
         <div>{format!("you already have a {name}. is this someone new?")}</div>
@@ -90,17 +91,17 @@ impl Default for AddContactForm {
 /// the person-detail lens, U4); adding a contact (scan / paste) hides behind a
 /// "+" so the list stays clean, and the per-contact trust actions moved onto
 /// the detail screen. Its scan always adds a contact; the device-pairing scan
-/// lives in `MeView`.
+/// lives on Me's devices page.
 #[component]
 pub(crate) fn PeopleView(
     state: RwSignal<Option<AppState>>,
-    reload: impl Fn() + Copy + Send + 'static,
+    reload: impl Fn() + Copy + Send + Sync + 'static,
     form: AddContactForm,
     /// A code that arrived by invite link (S10), to be taken from here.
     invite: RwSignal<Option<String>>,
-    open_person: impl Fn(String) + Copy + Send + 'static,
-    ok: impl Fn(&str) + Copy + Send + 'static,
-    err: impl Fn(String) + Copy + Send + 'static,
+    open_person: impl Fn(String) + Copy + Send + Sync + 'static,
+    ok: impl Fn(&str) + Copy + Send + Sync + 'static,
+    err: impl Fn(String) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     // `adding` is whether the form is open (vs the plain list); `new_name`
     // is the optional petname to set at add time (my lens; empty → their
@@ -357,56 +358,9 @@ pub(crate) fn PeopleView(
         });
     };
 
-    // Scanning state drives the cancel overlay AND page transparency (see the
-    // note in `MeView`). This scan always adds a contact.
-    let scanning = RwSignal::new(false);
-    Effect::new(move |_| {
-        if let Some(root) = document().document_element() {
-            root.set_class_name(if scanning.get() { "scanning" } else { "" });
-        }
-    });
-    let scan = move |_| {
-        scanning.set(true);
-        spawn_local(async move {
-            #[derive(Serialize)]
-            struct ScanArgs {
-                windowed: bool,
-                formats: Vec<&'static str>,
-            }
-            #[derive(serde::Deserialize)]
-            struct Scanned {
-                content: String,
-            }
-            if let Err(e) = invoke::invoke::<serde::de::IgnoredAny>(
-                "plugin:barcode-scanner|request_permissions",
-                &NoArgs {},
-            )
-            .await
-            {
-                scanning.set(false);
-                return err(e);
-            }
-            let args = ScanArgs {
-                windowed: true,
-                formats: vec!["QR_CODE"],
-            };
-            let result = invoke::invoke::<Scanned>("plugin:barcode-scanner|scan", &args).await;
-            scanning.set(false);
-            match result {
-                Ok(scanned) => submit(scanned.content, false),
-                Err(e) => crate::scan_failed(err, e),
-            }
-        });
-    };
-    let cancel_scan = move |_| {
-        spawn_local(async move {
-            let _ = invoke::invoke::<serde::de::IgnoredAny>(
-                "plugin:barcode-scanner|cancel",
-                &NoArgs {},
-            )
-            .await;
-        });
-    };
+    // This scan always adds a contact.
+    let scanner = Scanner::new(move |code| submit(code, false), err);
+    let scan = move |_| scanner.start();
 
     view! {
         <main>
@@ -712,20 +666,7 @@ pub(crate) fn PeopleView(
                         .into_any()
                 }
             }}
-            {move || {
-                scanning
-                    .get()
-                    .then(|| {
-                        view! {
-                            <div class="scan-overlay">
-                                <span>"point the camera at a zink QR"</span>
-                                <button class="secondary" on:click=cancel_scan>
-                                    "cancel"
-                                </button>
-                            </div>
-                        }
-                    })
-            }}
+            <ScanOverlay scanner=scanner hint="point the camera at a zink QR" />
         </main>
     }
 }
