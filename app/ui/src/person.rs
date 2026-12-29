@@ -14,7 +14,7 @@ use zink_app_dto::{
     Conversation, DeviceCard, Key, LabelConflict, PersonInfo, PersonPage, PersonRef,
 };
 
-use crate::icons::{self, IconButton};
+use crate::icons::{self, Glyph, IconButton};
 use crate::nav::{View, Whom};
 use crate::profile::ProfileHeader;
 use crate::widgets::LinkRow;
@@ -241,7 +241,10 @@ pub(crate) fn PersonView(target: PageTarget, shell: Shell) -> impl IntoView {
                                     <div class="profile-actions">
                                         <button on:click=move |_| {
                                             loaded.message(to.clone())
-                                        }>"message"</button>
+                                        }>
+                                            <Glyph icon=icons::CHAT />
+                                            "message"
+                                        </button>
                                     </div>
                                     <Warnings warnings=warnings loaded=loaded />
                                     <Conflicts

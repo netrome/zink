@@ -266,18 +266,18 @@ fn RelayOverride(key: String, overridden: bool, loaded: Loaded) -> impl IntoView
     view! {
         <textarea
             rows="2"
-            placeholder="override: paste relay spec(s) or a ZINK-RELAY code"
+            placeholder="wrong or out of date? paste a relay code"
             prop:value=move || typed.get()
             on:input=move |ev| typed.set(event_target_value(&ev))
         />
         <button class="secondary" on:click=set>
-            "override this device's relays"
+            "use these relays instead"
         </button>
         {overridden
             .then(|| {
                 view! {
                     <button class="secondary" on:click=clear>
-                        "clear override — use their record"
+                        "use their own relays again"
                     </button>
                 }
             })}
@@ -326,7 +326,7 @@ fn NotThem(key: String, can_split: bool, loaded: Loaded) -> impl IntoView {
             .then(|| {
                 view! {
                     <button class="secondary" on:click=split>
-                        "not the same person — split this device out"
+                        "split into a contact of its own"
                     </button>
                 }
             })}

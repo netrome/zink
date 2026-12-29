@@ -5,6 +5,7 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 use zink_app_dto::{AppState, ConversationMembers, Key, Message, OutgoingImage, UnknownMember};
 
+use crate::icons::{self, Glyph, IconButton};
 use crate::picker::{PeoplePicker, picked};
 use crate::{avatar_data_url, image, invoke};
 
@@ -404,11 +405,8 @@ pub(crate) fn ChatView(
 
     view! {
         <main>
-            <div class="picks">
-                <button class="secondary" on:click=move |_| back()>
-                    "‹ chats"
-                </button>
-            </div>
+            <div class="top-bar">
+            <IconButton icon=icons::BACK name="back" press=back />
             // The tappable header (S2): title re-derived from membership,
             // the panel one tap away.
             <h3
@@ -442,6 +440,7 @@ pub(crate) fn ChatView(
                     {move || if members_open.get() { "▴" } else { "▾" }}
                 </span>
             </h3>
+            </div>
             {move || {
                 members_open
                     .get()
@@ -903,9 +902,9 @@ pub(crate) fn Composer(
         }}
         <div class="composer-row">
             // A label wrapping a hidden input: the file dialog behind a
-            // tap-sized 📎 instead of the browser's raw file widget.
-            <label class="attach">
-                "📎"
+            // tap-sized icon instead of the browser's raw file widget.
+            <label class="attach" title="add a photo" aria-label="add a photo">
+                <Glyph icon=icons::PHOTO />
                 <input type="file" accept="image/*" hidden on:change=attach />
             </label>
             <textarea
@@ -916,8 +915,14 @@ pub(crate) fn Composer(
                 on:input=move |ev| draft.set(event_target_value(&ev))
                 on:keydown=keydown
             />
-            <button disabled=move || sending.get() on:click=move |_| send()>
-                "send"
+            <button
+                class="send"
+                title="send"
+                aria-label="send"
+                disabled=move || sending.get()
+                on:click=move |_| send()
+            >
+                <Glyph icon=icons::SEND />
             </button>
         </div>
     }

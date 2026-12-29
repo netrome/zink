@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde::de::IgnoredAny;
 use zink_app_dto::{AppState, Key};
 
-use crate::icons::{self, IconButton};
+use crate::icons::{self, Glyph, IconButton};
 use crate::nav::{View, Whom};
 use crate::person::Shell;
 use crate::profile::ProfileHeader;
@@ -140,6 +140,7 @@ pub(crate) fn MeView(state: RwSignal<Option<AppState>>, shell: Shell) -> impl In
                             />
                             <div class="profile-actions">
                                 <button on:click=move |_| me.open(MeSection::Code)>
+                                    <Glyph icon=icons::CODE />
                                     "show my code"
                                 </button>
                             </div>

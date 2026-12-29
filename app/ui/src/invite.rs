@@ -82,8 +82,7 @@ pub(crate) fn web_app_setting(shell: Shell) -> impl IntoView {
     view! {
         <h3>"invite links"</h3>
         <div class="dim">
-            "a link opens zink's web app with your code. where is the web app \
-             you'd send friends to?"
+            "the address of the web app your links should open"
         </div>
         <input
             placeholder="https://…"

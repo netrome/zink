@@ -613,7 +613,7 @@ impl<E: Edge> Commands<E> {
         let client = self.client().await?;
         let subject = PublicKey(hex::parse32(&key)?);
         if client.own_keys().await.contains(&subject) {
-            return Err("this key is you — it lives in the Me view".into());
+            return Err("this key is you — see the Me tab".into());
         }
         if let Some(person) = client.names().await?.person(&subject) {
             return person_page_dto(&client, person.clone()).await;
@@ -1778,19 +1778,20 @@ async fn merge_friend_views(
         if lens.avatar_of.is_none() && view.shares_avatar {
             lens.avatar_of = Some(key_dto(&subject));
         }
+        let friend = &view.petname;
         let claimed = match (
             view.record.self_claimed_name(),
             view.record.self_device_label(),
         ) {
-            (Some(name), Some(label)) => format!("\u{201c}{name} · {label}\u{201d}"),
-            (Some(name), None) => format!("\u{201c}{name}\u{201d}"),
-            (None, Some(label)) => format!("a \u{201c}{label}\u{201d}"),
-            (None, None) => "no valid self-claim".to_string(),
+            (Some(name), Some(label)) => {
+                format!("to {friend} they call themself \u{201c}{name} · {label}\u{201d}")
+            }
+            (Some(name), None) => format!("to {friend} they call themself \u{201c}{name}\u{201d}"),
+            (None, Some(label)) => format!("to {friend} they are a \u{201c}{label}\u{201d}"),
+            (None, None) => format!("to {friend} they give no name"),
         };
-        lens.held.push(format!(
-            "holds their record — {claimed}, {}",
-            ago(view.received_ms)
-        ));
+        lens.held
+            .push(format!("{claimed}, as of {}", ago(view.received_ms)));
     }
     Ok(())
 }

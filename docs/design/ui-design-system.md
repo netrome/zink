@@ -32,16 +32,13 @@ a friend's label reaches you only if they *chose to publish* it (who-is-this.md
 §6, web-of-trust.md §6). "Seeing people through your friends' eyes" is this lens,
 made first-class in the UI.
 
-**The corner to avoid — and it's the only one.** The core is cluster-first, but
-the DTO/UI layer flattened it: `ContactRow` carries a single `key`,
-`Message.sender_key` is singular. Build the People/Me screens on that and we
-silently re-bake "one key = one person," fighting the model. **Guardrail:** the
-People/Me screens render a `Person` view-model = `{ key-set, my petname, my avatar
-(override-or-resolved), per-key trust/recognition state }`, and the DTOs widen to
-carry it. Cluster-first, never key-first.
+**The corner to avoid — and it's the only one:** "one key = one person". The
+screens render a person as a set of keys with my name and photo for them, and
+what is known per key (`PersonPage` in `app/dto`). Cluster-first, never
+key-first.
 
-**Three layers of belief, always visually separated** (the heart of the person
-detail screen):
+**Three layers of belief, always visually separated** (on the person page, by
+place: §3):
 
 1. **My lens** — authoritative to me: my petname, my avatar for them (a photo I
    chose, else the resolved one), and this person's device keys.
@@ -72,14 +69,14 @@ detail screen):
 > deliberate act of yours.
 
 **Friends' avatars landed too** (project 7 S5, web-of-trust.md §6): a friend's
-photo of someone renders under the *through friends* lens — "as Bob tells
-you" — from third-party `Avatar` endorsements, never replacing your override
+photo of someone renders on that friend's page about them, "in Bob's
+words", from third-party `Avatar` endorsements, never replacing your override
 or the subject's self-claim as the page face. A **local avatar override** (a
 photo *you* assign) remains client-side and shipped (U6).
 
 ## 2. Design system (the tokens)
 
-A dozen CSS custom properties in `dist/index.html` are the entire "system".
+A dozen CSS custom properties in `app/dist/index.html` are the entire "system".
 Zinc neutrals + violet accent (anchored on the logo mark); semantic colors for
 state. Concrete values:
 
@@ -127,6 +124,16 @@ appear at trust moments.
 (ghost/outline), `danger` (red, e.g. repudiate). Inline row actions (who is? /
 vouch / repudiate) are small ghost buttons, not stacked full-width blocks.
 All interactive targets ≥ `--tap`.
+
+**Icons** (`app/ui/src/icons.rs`): a few inline SVG strokes in the text
+colour, no dependency. The tab bar and the one main action of a profile have
+an icon beside their word. An icon stands alone only where every phone app
+has the same one (back, edit, settings, photo, send), and then always has an
+accessible name. Destructive and unusual acts keep their words.
+
+**Explanatory text is the exception.** A control is named so that it needs
+none. A line stays where it says what cannot be seen: who will know, who sees
+it, what is lost, or what a claim does not cover.
 
 **The people-picker** (project 6 S1): every pick-a-person surface is the same
 component (`app/ui/src/picker.rs`) — full-width tappable rows (avatar +

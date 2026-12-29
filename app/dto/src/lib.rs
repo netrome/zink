@@ -331,8 +331,8 @@ pub struct FriendLens {
     /// `friend_avatar` subject. Renders only inside this lens ("as they
     /// tell you"); never the page face.
     pub avatar_of: Option<Key>,
-    /// Render-ready held-record lines ("holds their record — 'Mårten ·
-    /// laptop', from 2 d ago").
+    /// Render-ready lines on the records this friend holds ("to bob they
+    /// call themself 'Mårten · laptop', as of 2 d ago").
     pub held: Vec<String>,
 }
 

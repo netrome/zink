@@ -441,6 +441,7 @@ fn App() -> impl IntoView {
                 }
                 on:click=move |_| nav.open(View::Chats)
             >
+                <icons::Glyph icon=icons::CHAT />
                 "Chats"
                 {move || {
                     // Conversations with something unrendered (S7).
@@ -467,6 +468,7 @@ fn App() -> impl IntoView {
                 }
                 on:click=move |_| nav.open(View::People)
             >
+                <icons::Glyph icon=icons::PEOPLE />
                 "People"
             </button>
             <button
@@ -478,6 +480,7 @@ fn App() -> impl IntoView {
                 }
                 on:click=move |_| nav.open(View::Me)
             >
+                <icons::Glyph icon=icons::ME />
                 "Me"
             </button>
         </nav>

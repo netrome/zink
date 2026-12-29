@@ -28,7 +28,7 @@ pub(super) fn Settings(me: Me) -> impl IntoView {
                 <Tick label="show when i'm here".to_string() ticked=on change=set_presence />
                 <div class="dim">
                     {if on {
-                        "while you have zink open, your contacts see a dot by your name"
+                        "your contacts see a dot by your name while you have zink open"
                     } else {
                         "your contacts see no dot for you. they can still tell this device is reachable by writing to it"
                     }}

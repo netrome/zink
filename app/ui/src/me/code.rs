@@ -22,7 +22,7 @@ pub(super) fn Code(me: Me) -> impl IntoView {
             let link = invite::web_app().and_then(|web_app| invite::link(&web_app, &text));
             view! {
                 <div id="qr" inner_html=svg></div>
-                <div class="dim">"let a friend scan this to add you, or send it to them"</div>
+                <div class="dim">"friends scan this to add you"</div>
                 {match link {
                     Some(link) => {
                         view! {

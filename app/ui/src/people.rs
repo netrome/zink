@@ -598,7 +598,7 @@ pub(crate) fn PeopleView(
                             if contacts.is_empty() {
                                 view! {
                                     <div class="dim">
-                                        "no contacts yet — tap + add contact to scan or paste a code"
+                                        "no contacts yet"
                                     </div>
                                 }
                                     .into_any()

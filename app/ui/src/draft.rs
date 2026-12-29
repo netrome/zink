@@ -6,6 +6,7 @@ use zink_app_dto::{Conversation, OutgoingImage, PersonRef};
 use crate::chat::Composer;
 use crate::chats::ConversationRow;
 use crate::invoke;
+use crate::widgets::TopBar;
 
 /// A chat that does not exist yet (project 6 S1): people picked, no genesis.
 /// Renders honestly — empty history, a line naming what the first send does
@@ -88,12 +89,7 @@ pub(crate) fn DraftChatView(
 
     view! {
         <main>
-            <div class="picks">
-                <button class="secondary" on:click=move |_| back()>
-                    "‹ chats"
-                </button>
-            </div>
-            <h3>{header}</h3>
+            <TopBar title=header back=back />
             <div class="messages">
                 {move || {
                     let list = existing.get();
@@ -101,12 +97,7 @@ pub(crate) fn DraftChatView(
                         .then(|| {
                             view! {
                                 <div class="panel">
-                                    <div class="dim">
-                                        {format!(
-                                            "you already have {} conversation(s) with these people — or send below to start another",
-                                            list.len(),
-                                        )}
-                                    </div>
+                                    <div class="dim">"you already have these chats"</div>
                                     {list
                                         .into_iter()
                                         .map(|conversation| {

@@ -129,8 +129,8 @@ pub(super) fn LinkDevice(me: Me) -> impl IntoView {
 
     view! {
         <div class="dim">
-            "on your other device, open Me → show my code. linking is one-way, so \
-             afterwards link this device from that one too"
+            "on your other device, open Me → show my code. then link this one \
+             from there too"
         </div>
         <button on:click=move |_| scanner.start()>"scan its QR"</button>
         <textarea

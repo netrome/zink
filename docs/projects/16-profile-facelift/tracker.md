@@ -53,11 +53,10 @@ conversation id along with a notification.
 Each ends with the app runnable and `web/e2e` green. The e2e script finds
 controls by their text, so each slice updates the steps it moves.
 
-- [ ] **S1 · Back.** Navigation writes history; back and ‹ follow it.
+- [x] **S1 · Back.** 2026-12-29. Navigation writes history; back and ‹ follow it.
   *Done when:* `web/e2e` goes back from a chat and from a contact, and an
   invite link still opens in the running app. Android checked by hand.
-  *(2026-12-29: built, in `app/ui/src/nav.rs`; the `web/e2e` part is done.
-  **Owed: the check on a phone.**)*
+  *(`app/ui/src/nav.rs`; run in `web/e2e` and on a phone.)*
 - [x] **S2 · Header and edit screen.** 2026-12-29. The shared header, ✎ and its screen,
   the first icons, used by Me and the person page. The rest of both pages
   stays below it, unchanged. *Done when:* a rename and a photo change work
@@ -90,8 +89,8 @@ controls by their text, so each slice updates the steps it moves.
   No log call writes message text; contacts' names, keys and addresses are
   in it, and the page says so. Run in `web/e2e`, where there is no log or
   wake to show; reading those is unit-tested.)*
-- [ ] **S6 · Notification opens its chat.** 2026-12-29: built; **owed: taps on
-  a phone**, and a real one in a browser. The conversation id travels with
+- [x] **S6 · Notification opens its chat.** 2026-12-29. Tapped on a phone; a
+  real tap in a browser has not been tried. The conversation id travels with
   the notification through all three places that post one: the push wake
   (Kotlin), the running app (Tauri's plugin) and the browser (service
   worker). Back from there goes to Chats. *Done when:* a tap lands in the
@@ -101,8 +100,8 @@ controls by their text, so each slice updates the steps it moves.
   `web/e2e` the service worker's tap handler is run on a real notification,
   since a driver cannot tap one. The wake that could not fetch its mail
   knows no chat, and opens the app.)*
-  **Then one session on a phone** for everything owed: back (S1), the camera
-  scan and the clipboard (S4), a wake (S5), notification taps (S6).
+  **Still owed on a phone:** the camera scan and the clipboard (S4), a wake
+  (S5).
 - [x] **S7 · What a friend says.** 2026-12-29. From a contact's *Shared with friends*,
   see their page as one friend describes them: the name and photo that friend
   shares, marked as the friend's words, with my own name for them beside it. Any friend
@@ -114,11 +113,14 @@ controls by their text, so each slice updates the steps it moves.
   That someone had no answer is said when it happens and not kept, so later
   they read as not asked. Not knowing and not saying cannot be told apart,
   and the page says so. Run in `web/e2e`, every answer included.)*
-- [ ] **S8 · Copy and polish.** Cut explanatory text that the layout now
-  carries, and icons for the tab bar and remaining plain actions. (The
-  unreadable merge dropdown: `color-scheme`, set in S3; to be confirmed on
-  the desktop app, where it was seen.) ui-design-system.md §1–§3
-  and push-wake.md rewritten to match.
+- [ ] **S8 · Copy and polish.** 2026-12-29: built; **owed: the merge dropdown
+  on the desktop app**, where it was unreadable (`color-scheme`, set in S3).
+  Cut explanatory text that the layout now carries, and icons for the tab bar
+  and remaining plain actions. ui-design-system.md §1–§3 and push-wake.md
+  match.
+  *(What stays says who will know, who sees it, what is lost or what a claim
+  does not cover; the rule is in ui-design-system.md §2. Onboarding's copy
+  is unchanged. Run in `web/e2e`.)*
 
 ## Non-goals
 

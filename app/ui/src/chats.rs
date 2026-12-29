@@ -129,7 +129,7 @@ pub(crate) fn ChatsView(
                             if inbox.conversations.is_empty() && inbox.requests.is_empty() {
                                 view! {
                                     <div class="dim">
-                                        "no conversations yet — tap + new chat to start one"
+                                        "no conversations yet"
                                     </div>
                                 }
                                     .into_any()

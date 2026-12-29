@@ -165,11 +165,12 @@ pub(super) fn StrangerActs(info: StrangerInfo, loaded: Loaded) -> impl IntoView 
                 })
         }}
         <button class="secondary" on:click=ask_them>
-            "ask them who they are — they'll know you asked"
+            "ask them who they are"
         </button>
         <button class="secondary" on:click=ask_everyone>
-            "who is this? — asks all your contacts"
+            "ask all my contacts"
         </button>
+        <div class="dim">"whoever you ask will know that you did"</div>
         {(!dismissed)
             .then(|| {
                 view! {
@@ -236,8 +237,7 @@ fn PairBack(payload: String, loaded: Loaded) -> impl IntoView {
                         </div>
                         <div class="dim" id="record-text">{decoded.key.0}</div>
                         <div class="dim">
-                            "compare this fingerprint with the key shown in the other \
-                             device's Me view"
+                            "its Me → devices page must show this same fingerprint"
                         </div>
                         <button on:click=recognize>"this is my device — recognize it"</button>
                         <button class="secondary" on:click=move |_| preview.set(None)>
