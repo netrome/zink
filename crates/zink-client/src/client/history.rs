@@ -17,6 +17,7 @@ use crate::ports::transport::Transport;
 use crate::{blobs, hex};
 
 use super::persons::PersonId;
+use super::reactions::{self, Reaction, ReactionMessage, ReactionOp, SentReaction};
 use super::{Client, Received};
 
 /// One stored conversation, as the edge lists it. Participants are keys —
@@ -149,6 +150,11 @@ pub struct HistoryMessage {
     /// simply have no way to say so. `owed_since_ms` remains the only
     /// negative signal, and it means "we still owe a relay".
     pub confirmed: Vec<PublicKey>,
+    /// The reactions standing on this message (project 17), oldest first.
+    pub reactions: Vec<Reaction>,
+    /// Set when this message is itself a reaction. History still lists
+    /// it; whether it gets a row is the edge's policy.
+    pub reaction: Option<ReactionMessage>,
 }
 
 /// One message's participant set: `recipients` ∪ `sender` (signed core).
@@ -442,18 +448,46 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         let owed = self.state.pending_since().await;
         let confirmed = self.state.acks_in(conversation).await;
         let crossed = dag.crossed_in_flight();
-        Ok(dag
+        let reactors = self.reactors(&envelopes).await?;
+        let mut opened: Vec<_> = dag
             .linearize()
             .iter()
             .filter_map(|id| by_id.get(id))
             .map(|envelope| {
+                let body = envelope.open(&self.device);
+                // A reaction is text alone: with blobs it is a caption.
+                let op = body
+                    .as_ref()
+                    .ok()
+                    .filter(|_| envelope.core.blob_refs.is_empty())
+                    .and_then(|body| ReactionOp::parse(body));
+                (*envelope, body, op)
+            })
+            .collect();
+        let held: BTreeSet<MessageId> = by_id.keys().copied().collect();
+        let sent: Vec<SentReaction<'_>> = opened
+            .iter()
+            .filter_map(|(envelope, _, op)| {
+                Some(SentReaction {
+                    id: envelope.id(),
+                    by: *reactors.get(&envelope.core.sender)?,
+                    logical: envelope.core.logical,
+                    op: op.as_ref()?,
+                })
+            })
+            .collect();
+        let mut standing = reactions::fold(&sent, &held);
+        drop(sent);
+        Ok(opened
+            .drain(..)
+            .map(|(envelope, body, op)| {
                 let id = envelope.id();
                 let (joined, left) = membership_delta(envelope, &by_id);
                 HistoryMessage {
                     id,
                     sender: envelope.core.sender,
                     timestamp_ms: envelope.core.timestamp_ms,
-                    body: envelope.open(&self.device),
+                    body,
                     blob_refs: envelope.core.blob_refs.clone(),
                     owed_since_ms: owed.get(&id).copied(),
                     joined,
@@ -461,6 +495,11 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                     crossed: crossed.contains(&id),
                     merged: envelope.core.parents.len() > 1,
                     confirmed: confirmed.get(&id).cloned().unwrap_or_default(),
+                    reactions: standing.remove(&id).unwrap_or_default(),
+                    reaction: op.map(|op| ReactionMessage {
+                        attached: held.contains(&op.target),
+                        op,
+                    }),
                 }
             })
             .collect())

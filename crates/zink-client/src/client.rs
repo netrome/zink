@@ -28,6 +28,7 @@ mod outbox;
 mod persons;
 mod presence;
 mod profile;
+mod reactions;
 mod recv;
 mod send;
 mod who_is;
@@ -44,6 +45,7 @@ pub use history::{
 pub use outbox::{FlushReport, OUTBOX_GIVE_UP_MS};
 pub use persons::{Names, PersonEntry, PersonId};
 pub use profile::AvatarReceipt;
+pub use reactions::{Emoji, Reaction, ReactionMessage, ReactionOp, ReactionVerb};
 pub use recv::{Received, RecvReport, RelayFailure};
 pub use send::{ReplyContacts, SendReceipt, StagedSend};
 pub use who_is::{SubjectAsk, WhoIsAnswer, WhoIsOutcome};

@@ -11,6 +11,9 @@ crate-type = ["cdylib", "rlib"]
 # in the tree via zink-protocol, so no new dependency; the op vocabulary
 # is client policy and must not live in the protocol crate.
 borsh = { version = "1", features = ["derive"] }
+# base64url for the message id in a reaction body (project 17) — already in
+# the tree via zink-protocol, same version and features.
+data-encoding = { version = "2.11.0", default-features = false, features = ["alloc"] }
 iroh = { version = "1.0.2", default-features = false, features = ["tls-ring"] }
 # Error-enum derive (De1) — derive-only, no runtime deps, wasm-clean.
 thiserror = "2"

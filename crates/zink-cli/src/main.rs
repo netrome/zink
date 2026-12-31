@@ -24,8 +24,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use zink_client::{
-    Client, ClientConfig, Contact, Names, PersonId, Reachable, Received, ResolvedName, SendReceipt,
-    hex, keystore,
+    Client, ClientConfig, Contact, Emoji, Names, PersonId, Reachable, Reaction, ReactionVerb,
+    Received, ResolvedName, SendReceipt, hex, keystore,
 };
 use zink_protocol::{
     BlobDraft, BlobKind, BlobRef, ContactRecord, MessageId, PublicKey, RelayEntry,
@@ -64,6 +64,8 @@ async fn main() -> ExitCode {
         Some("conversations") => conversations(&args[1..]).await,
         Some("history") => history(&args[1..]).await,
         Some("reply") => reply(&args[1..]).await,
+        Some("react") => react(&args[1..], ReactionVerb::To).await,
+        Some("unreact") => react(&args[1..], ReactionVerb::Fro).await,
         Some("listen") => listen(&args[1..]).await,
         Some("backfill") => backfill(&args[1..]).await,
         Some("who-is") => who_is(&args[1..]).await,
@@ -103,8 +105,13 @@ const USAGE: &str = "usage:
                 [--image <file> [--thumb <file>]] <text>
   zink-cli recv --key <file> [--relay <relay> ...] [--blobs-dir <dir>]
   zink-cli conversations --key <file>
-  zink-cli history --key <file> [--blobs-dir <dir>] <conversation-id | prefix>
+  zink-cli history --key <file> [--blobs-dir <dir>] [--ids]
+                   <conversation-id | prefix>
   zink-cli reply --key <file> [--add <name> ...] <conversation-id | prefix> <text>
+  zink-cli react --key <file> <conversation-id | prefix> <message-id | prefix>
+                 <emoji>
+  zink-cli unreact --key <file> <conversation-id | prefix>
+                   <message-id | prefix> <emoji>
   zink-cli listen --key <file> [--relay <relay> ...]
   zink-cli backfill --key <file> <conversation-id | prefix>
                     <peer-addr | petname | pubkey-hex>
@@ -112,6 +119,7 @@ const USAGE: &str = "usage:
   zink-cli set-avatar --key <file> <image-file>
   zink-cli avatar --key <file> [--out <file>] <petname | pubkey-hex>
 (<relay> = <endpoint-id>@<ip:port>[#<relay-url>] as printed by zink-relay;
+ <message-id> = as printed by `history --ids`;
  <name> = a person's label or id as printed by `persons`, or one device's
  petname or key; a name several share is refused, listing what to use instead.
  <peer-addr> = <endpoint-id>@<ip:port> as printed by `listen`. A petname or
@@ -670,7 +678,19 @@ async fn conversations(args: &[String]) -> Result<(), String> {
 
 /// Print one conversation's stored history in linearized order.
 async fn history(args: &[String]) -> Result<(), String> {
-    let (flags, positionals) = parse_flags(args)?;
+    // `--ids` is a boolean flag: give it a dummy value before pair-parsing.
+    let args: Vec<String> = args
+        .iter()
+        .flat_map(|arg| {
+            if arg == "--ids" {
+                vec![arg.clone(), "true".to_string()]
+            } else {
+                vec![arg.clone()]
+            }
+        })
+        .collect();
+    let (flags, positionals) = parse_flags(&args)?;
+    let ids = flags.iter().any(|(flag, _)| flag == "--ids");
     let [wanted] = positionals.as_slice() else {
         return Err(format!(
             "exactly one conversation id (or unique prefix) expected\n{USAGE}"
@@ -694,6 +714,16 @@ async fn history(args: &[String]) -> Result<(), String> {
         for key in &message.left {
             println!("  [- {}]", label(&names, key));
         }
+        // An attached reaction shows on its target, not as a line; one
+        // with no target here stays readable text.
+        if message.reaction.as_ref().is_some_and(|r| r.attached) {
+            continue;
+        }
+        let from = if ids {
+            format!("{} {from}", &hex::encode(&message.id.0)[..8])
+        } else {
+            from
+        };
         let pending = if message.owed_since_ms.is_some() {
             " [pending]"
         } else {
@@ -735,6 +765,9 @@ async fn history(args: &[String]) -> Result<(), String> {
                 String::from_utf8_lossy(plaintext)
             ),
             Err(e) => println!("{from}: <unopenable: {e}>{pending}{confirmed}{crossed}{merged}"),
+        }
+        if !message.reactions.is_empty() {
+            println!("  {}", reaction_chips(&names, &me, &message.reactions));
         }
         match &blobs_dir {
             Some(dir) => {
@@ -791,6 +824,71 @@ async fn reply(args: &[String]) -> Result<(), String> {
         "replied in {} (seq {}) via {} relay(s){}",
         &hex::encode(&receipt.conversation.0)[..8],
         receipt.seq,
+        receipt.relay_count,
+        delivery_note(&receipt)
+    );
+    client.close().await;
+    Ok(())
+}
+
+/// `[👍 Bob, me] [🎉 Bob]` — one chip per emoji, in first-reacted order.
+fn reaction_chips(names: &Names, me: &PublicKey, reactions: &[Reaction]) -> String {
+    let mut chips: Vec<(&Emoji, Vec<String>)> = Vec::new();
+    for reaction in reactions {
+        let who = if reaction.by == *me {
+            "me".to_string()
+        } else {
+            label(names, &reaction.by)
+        };
+        match chips
+            .iter_mut()
+            .find(|(emoji, _)| *emoji == &reaction.emoji)
+        {
+            Some((_, people)) => people.push(who),
+            None => chips.push((&reaction.emoji, vec![who])),
+        }
+    }
+    chips
+        .iter()
+        .map(|(emoji, people)| format!("[{emoji} {}]", people.join(", ")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// React to a stored message, or take a reaction back (project 17).
+async fn react(args: &[String], verb: ReactionVerb) -> Result<(), String> {
+    let (flags, positionals) = parse_flags(args)?;
+    let [wanted, message, emoji] = positionals.as_slice() else {
+        return Err(format!(
+            "a conversation id, a message id and an emoji expected\n{USAGE}"
+        ));
+    };
+    let emoji: Emoji = emoji.parse()?;
+    let client = open_client(&flags).await?;
+    let conversation = resolve_conversation(&client, wanted).await?;
+    let matching: Vec<MessageId> = client
+        .history(conversation)
+        .await?
+        .into_iter()
+        .map(|stored| stored.id)
+        .filter(|id| hex::encode(&id.0).starts_with(message.as_str()))
+        .collect();
+    let target = match matching.as_slice() {
+        [one] => *one,
+        [] => return Err(format!("no message matches {message:?}")),
+        _ => return Err(format!("{message:?} is ambiguous — give more of the id")),
+    };
+    let staged = client
+        .stage_reaction(conversation, target, emoji.clone(), verb)
+        .await?;
+    let receipt = client.deliver(&staged).await?;
+    let did = match verb {
+        ReactionVerb::To => "reacted",
+        ReactionVerb::Fro => "took back",
+    };
+    println!(
+        "{did} {emoji} in {} via {} relay(s){}",
+        &hex::encode(&receipt.conversation.0)[..8],
         receipt.relay_count,
         delivery_note(&receipt)
     );

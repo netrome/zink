@@ -1,6 +1,6 @@
 # Emoji reactions: a message that says "👍 to that one"
 
-> **Status: 💡 proposed (2026-12-31), to scope.** Trigger: zink is used as a
+> **Status: 🚧 in progress (scoped 2026-12-31).** Trigger: zink is used as a
 > daily chat app and reactions are the first thing missing.
 
 ## Goal
@@ -17,8 +17,8 @@ CLI.
 ## The convention
 
 ```
-👍 to "So here's the plan, 1. you enter the rear…" zink:msg:<id>     add
-👍 fro "So here's the plan, 1. you enter the rear…" zink:msg:<id>    remove
+👍 to "So here's the plan, 1. you enter the rea…" zink:msg:<id>     add
+👍 fro "So here's the plan, 1. you enter the rea…" zink:msg:<id>    remove
 ```
 
 - `<id>` is the target's message id, base64url without padding (43 characters).
@@ -36,7 +36,7 @@ CLI.
 | Carrier | A text body, not a `zop\0` op frame. Op frames render as nothing and carry own-device state; a reaction is chat content, so it degrades to visible text for a client that does not speak it. |
 | Id encoding | base64url, unpadded: 43 characters against 64 for hex. `data-encoding` is already in the tree; base58 would add a dependency. |
 | Add / remove words | `to` and `fro`. Fixed, never localised: the body is a wire convention, the UI wording is separate. |
-| Emoji | One grapheme cluster, capped in bytes. A longer first token makes the body plain text. |
+| Emoji | A short run of symbols: at most 64 bytes, no whitespace, control or alphabetic characters. So `👍`, `🇸🇪`, `1️⃣` and `+1` react; `lol` does not, and makes the body plain text. Not "one grapheme cluster": telling that needs a segmentation dependency. |
 | Quote | 40 characters. Cosmetic. A supporting client trusts only the id, so a quote that does not match the target changes nothing it renders. |
 | Several per person | Yes, as in Slack. State is a set of (person, target, emoji). |
 | Which op wins | For each (person, target, emoji): the op with the highest Lamport `logical`, ties broken by message id. `to` = present, `fro` = absent. Not per-sender `seq`: an add from the laptop and its removal from the phone are two sender keys, and only `logical` orders them (a removal that saw the add always has the higher value). Two ops that crossed in flight resolve the same way on every device that holds both. |
@@ -54,11 +54,15 @@ CLI.
 
 ## Slices
 
-- [ ] **S1 · Client core and CLI.** Parse and format next to `lens.rs`; fold
-  reactions onto their targets in `history()`; `react` / `unreact` sends; CLI
-  commands. Tests: round trip, strict matching, hostile bodies, several emoji
-  per person, removal from a sibling device, crossed add and remove,
-  unattached target, target in another conversation.
+- [x] **S1 · Client core and CLI.** 2026-12-31. `client/reactions.rs`: the
+  `Emoji` and `ReactionOp` types, parse and format, and the fold as a pure
+  function. `history()` still lists every message; each carries `reactions`
+  (what stands on it, oldest first) and `reaction` (set when it is one, with
+  whether its target is held). `stage_reaction` is the one send, taking `To`
+  or `Fro`. A body over 512 bytes, or one with blobs attached, is not a
+  reaction. CLI: `react`, `unreact`, `history --ids`; history prints chips
+  under the target (`[👍 Bob, me] [🎉 Bob]`) and no line for an attached
+  reaction. `data-encoding` is now a direct dependency of `zink-client`.
 - [ ] **S2 · Side effects.** Unread count, row snippet and notification rules
   in `app/commands`.
 - [ ] **S3 · UI.** Chips under a bubble with counts; a picker; tap a chip to
