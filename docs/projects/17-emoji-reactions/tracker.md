@@ -37,7 +37,7 @@ CLI.
 | Id encoding | base64url, unpadded: 43 characters against 64 for hex. `data-encoding` is already in the tree; base58 would add a dependency. |
 | Add / remove words | `to` and `fro`. Fixed, never localised: the body is a wire convention, the UI wording is separate. |
 | Emoji | One grapheme cluster, capped in bytes. A longer first token makes the body plain text. |
-| Quote | Cosmetic. A supporting client trusts only the id, so a quote that does not match the target changes nothing it renders. |
+| Quote | 40 characters. Cosmetic. A supporting client trusts only the id, so a quote that does not match the target changes nothing it renders. |
 | Several per person | Yes, as in Slack. State is a set of (person, target, emoji). |
 | Which op wins | For each (person, target, emoji): the op with the highest Lamport `logical`, ties broken by message id. `to` = present, `fro` = absent. Not per-sender `seq`: an add from the laptop and its removal from the phone are two sender keys, and only `logical` orders them (a removal that saw the add always has the higher value). Two ops that crossed in flight resolve the same way on every device that holds both. |
 | Person | The viewer's own clustering of keys, as everywhere else. Two viewers who cluster differently may count differently. |
@@ -49,7 +49,7 @@ CLI.
 | Settings | Two switches, both off by default. *Show unattached reactions*: reactions with a missing target appear in the chat as lines of text — for debugging. *React to reactions*: enables it in the detail view. The chat itself never shows reactions as lines. |
 | Hostile input | Parsing returns `Option`, never panics. Anyone may type the convention by hand: that is reacting, attributed to the verified sender like any message. |
 | Unread and snippet | A reaction does not count as unread (the number on the chat-list row) and does not replace the row's preview line. |
-| Notifications | Only for a `to` on a message one of my own keys sent: `Alice reacted 👍 to "…"`. A `fro` never notifies. |
+| Notifications | Only for a `to` on an ordinary message one of my own keys sent: `Alice reacted 👍 to "…"`. A `fro` never notifies, and neither does a reaction to a reaction, whatever the settings. |
 | Old builds | Show each reaction as a line of text until updated. This is the intended fallback. |
 
 ## Slices
@@ -75,10 +75,3 @@ CLI.
 - Per-emoji or per-chat notification settings.
 - Any protocol-level reaction type, or a way to reference messages other than
   by id in the body.
-
-## Open
-
-- **Quote length.** 40 characters is a guess.
-- **Notifying a reaction to my reaction.** The rule as written notifies it
-  ("a `to` on a message one of my keys sent"), even with *react to reactions*
-  off on my side. Keep, or notify only for reactions to non-reaction messages?
