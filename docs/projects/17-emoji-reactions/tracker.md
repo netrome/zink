@@ -42,8 +42,9 @@ CLI.
 | Which op wins | For each (person, target, emoji): the op with the highest Lamport `logical`, ties broken by message id. `to` = present, `fro` = absent. Not per-sender `seq`: an add from the laptop and its removal from the phone are two sender keys, and only `logical` orders them (a removal that saw the add always has the higher value). Two ops that crossed in flight resolve the same way on every device that holds both. |
 | Person | The viewer's own clustering of keys, as everywhere else. Two viewers who cluster differently may count differently. |
 | Unattached | A reaction whose target is not held, or is in another conversation, attaches to nothing and is hidden by default. |
+| Settings | Two switches, both off by default. *Show unattached reactions*: only reactions with a missing target appear, as lines of text — for debugging. *Show reactions as lines*: every reaction also appears as its own line (`👍 to "…"`) as well as the chip on its target, which is what makes reacting to a reaction possible. Separate because they serve different purposes: the first should not require making every chat noisy. |
 | Hostile input | Parsing returns `Option`, never panics. Anyone may type the convention by hand: that is reacting, attributed to the verified sender like any message. |
-| Reacting to a reaction | Needs no extra mechanism: a reaction is a message with an id. Reachable only when reactions are shown as lines (see Open). |
+| Reacting to a reaction | Needs no extra mechanism: a reaction is a message with an id. Reachable only when *show reactions as lines* is on. |
 | Unread and snippet | A reaction does not count as unread (the number on the chat-list row) and does not replace the row's preview line. |
 | Notifications | Only for a `to` on a message one of my own keys sent: `Alice reacted 👍 to "…"`. A `fro` never notifies. |
 | Old builds | Show each reaction as a line of text until updated. This is the intended fallback. |
@@ -59,8 +60,8 @@ CLI.
   in `app/commands`.
 - [ ] **S3 · UI.** Chips under a bubble with count and who; a picker; tap a
   chip to add or remove your own.
-- [ ] **S4 · Reactions as lines.** The setting in Open, and with it reacting
-  to reactions.
+- [ ] **S4 · Settings.** *Show unattached reactions* and *show reactions as
+  lines*, and with the second, reacting to reactions.
 - [ ] **Docs.** `docs/design/reactions.md`: the convention and the fold rule,
   for other client authors.
 
@@ -73,12 +74,4 @@ CLI.
 
 ## Open
 
-- **One setting or two.** There are two things a user might switch on:
-  1. *Show unattached reactions* — only the reactions whose target is missing
-     appear, as lines of text. For debugging.
-  2. *Show reactions as lines* — every reaction also appears in the chat as its
-     own line (`👍 to "…"`), as well as the chip on its target. This is what
-     makes reacting to a reaction possible: there has to be a line to tap.
-  The second includes the first. Proposal: ship only the second, off by
-  default. Alternative: both switches.
 - **Quote length.** 40 characters is a guess.
