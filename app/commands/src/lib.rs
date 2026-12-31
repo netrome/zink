@@ -19,8 +19,8 @@ use zink_app_dto::{
     RelayRow, SiblingOffer, StrangerInfo, SubjectAsk, UnknownMember, WhoIsCandidate, WhoIsReport,
 };
 use zink_client::{
-    Client, Error, Names, PersonEntry, PersonId, PresenceEvent, RecordMatch, RecordUpdate,
-    RelaySource, ResolvedName, hex,
+    Client, Error, Names, PersonEntry, PersonId, PresenceEvent, ReactionOp, ReactionVerb,
+    RecordMatch, RecordUpdate, RelaySource, ResolvedName, hex,
 };
 use zink_protocol::{
     BlobDraft, BlobHash, BlobKind, ContactRecord, MessageId, PublicKey, RelayEntry, WakeUrl,
@@ -896,6 +896,8 @@ impl<E: Edge> Commands<E> {
                     .as_ref()
                     .is_ok_and(|body| zink_client::is_op_frame(body))
             })
+            // A reaction is not a row (project 17): it shows on its target.
+            .filter(|message| message.reaction.is_none())
             .map(|message| Message {
                 id: hex::encode(&message.id.0),
                 conversation: hex::encode(&conversation.0),
@@ -1467,6 +1469,25 @@ async fn notify_arrivals(
         if own.contains(&message.envelope.core.sender) {
             continue;
         }
+        let conversation = message
+            .envelope
+            .core
+            .conversation
+            .unwrap_or_else(|| message.envelope.id());
+        // A reaction notifies only when it is added to an ordinary message
+        // of mine (project 17): never a removal, never a reaction to a
+        // reaction, never one to somebody else's message.
+        let reaction = ReactionOp::of(&message.envelope, body);
+        let reacted = match &reaction {
+            None => None,
+            Some(op) if op.verb == ReactionVerb::Fro => continue,
+            Some(op) => match client.reaction_target(conversation, op.target).await {
+                Some(target) if own.contains(&target.sender) && !target.is_reaction => {
+                    Some((op, target))
+                }
+                _ => continue,
+            },
+        };
         if !notified
             .lock()
             .expect("notified lock")
@@ -1475,7 +1496,15 @@ async fn notify_arrivals(
             continue;
         }
         let text = String::from_utf8_lossy(body);
-        let preview: String = if text.trim().is_empty() {
+        let preview: String = if let Some((op, target)) = reacted {
+            if !target.quote.is_empty() {
+                format!("reacted {} to \"{}\"", op.emoji, target.quote)
+            } else if target.has_blobs {
+                format!("reacted {} to your image", op.emoji)
+            } else {
+                format!("reacted {}", op.emoji)
+            }
+        } else if text.trim().is_empty() {
             format!("📎 {} attachment(s)", message.envelope.core.blob_refs.len())
         } else {
             text.chars().take(120).collect()
@@ -1483,11 +1512,6 @@ async fn notify_arrivals(
         // Title precedence (S6): a locally named conversation names the
         // notification too — still local data only, nothing from a push.
         let sender = label(&names, &message.envelope.core.sender);
-        let conversation = message
-            .envelope
-            .core
-            .conversation
-            .unwrap_or_else(|| message.envelope.id());
         let title = match client.conversation_name(conversation).await {
             Some(name) => format!("{name} — {sender}"),
             None => sender,
@@ -2266,6 +2290,137 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// Collects what would have been shown, for a user who is not looking.
+    #[derive(Default)]
+    struct Notices(Mutex<Vec<Notice>>);
+
+    impl Notify for Notices {
+        fn watching(&self) -> bool {
+            false
+        }
+        fn notify(&self, notice: Notice) {
+            self.0.lock().expect("notices lock").push(notice);
+        }
+    }
+
+    /// The bodies notified for `body` arriving from the device of `seed`
+    /// in `conversation`.
+    async fn notified_for(
+        client: &Client,
+        conversation: MessageId,
+        seed: u8,
+        body: String,
+    ) -> Vec<String> {
+        let draft = zink_protocol::MessageDraft {
+            conversation: Some(conversation),
+            parents: vec![conversation],
+            recipients: vec![client.public_key()],
+            seq: 0,
+            logical: 1,
+            timestamp_ms: 0,
+            plaintext: body.clone().into_bytes(),
+            blobs: vec![],
+        };
+        let sender = zink_protocol::DeviceKey::from_seed([seed; 32]);
+        let envelope = zink_protocol::MessageEnvelope::seal(draft, &sender, &mut rand_core::OsRng)
+            .expect("seal")
+            .envelope;
+        let received = zink_client::Received {
+            envelope,
+            relay: None,
+            body: Ok(body.into_bytes()),
+        };
+        let notices = Notices::default();
+        notify_arrivals(&notices, client, &Mutex::new(HashSet::new()), &[received]).await;
+        let shown = notices.0.lock().expect("notices lock");
+        shown.iter().map(|notice| notice.body.clone()).collect()
+    }
+
+    fn reaction_body(emoji: &str, verb: &str, target: MessageId) -> String {
+        let id = data_encoding::BASE64URL_NOPAD.encode(&target.0);
+        format!("{emoji} {verb} zink:msg:{id}")
+    }
+
+    #[tokio::test]
+    async fn notify_arrivals__should_announce_only_a_reaction_added_to_my_own_message() {
+        // Given: my message to bob, and my own reaction to it
+        let commands = commands("reaction-notice");
+        let bob = add(&commands, 21, "Bob").await;
+        let sent = commands
+            .send_message(
+                None,
+                Some(vec![bob.id]),
+                None,
+                "see you at 8".to_string(),
+                None,
+            )
+            .await
+            .expect("send");
+        let conversation = parse_id(&sent).expect("conversation id");
+        let client = commands.opened().await.expect("client");
+        let mine = client
+            .stage_reaction(
+                conversation,
+                conversation,
+                "🎉".parse().expect("emoji"),
+                ReactionVerb::To,
+            )
+            .await
+            .expect("react")
+            .id;
+
+        // When: bob adds one, takes one back, reacts to my reaction, and
+        // reacts to a message I do not hold
+        let from_bob = async |emoji: &str, verb: &str, target: MessageId| {
+            notified_for(
+                &client,
+                conversation,
+                21,
+                reaction_body(emoji, verb, target),
+            )
+            .await
+        };
+        let added = from_bob("👍", "to", conversation).await;
+        let removed = from_bob("👍", "fro", conversation).await;
+        let nested = from_bob("😂", "to", mine).await;
+        let stray = from_bob("👍", "to", MessageId([9; 32])).await;
+
+        // Then
+        assert_eq!(added, ["reacted 👍 to \"see you at 8\""]);
+        assert_eq!(removed, [""; 0]);
+        assert_eq!(nested, [""; 0]);
+        assert_eq!(stray, [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn messages__should_give_a_reaction_no_row() {
+        // Given: my message to bob
+        let commands = commands("reaction-row");
+        let bob = add(&commands, 22, "Bob").await;
+        let sent = commands
+            .send_message(None, Some(vec![bob.id]), None, "hi".to_string(), None)
+            .await
+            .expect("send");
+        let conversation = parse_id(&sent).expect("conversation id");
+        let client = commands.opened().await.expect("client");
+
+        // When
+        client
+            .stage_reaction(
+                conversation,
+                conversation,
+                "👍".parse().expect("emoji"),
+                ReactionVerb::To,
+            )
+            .await
+            .expect("react");
+
+        // Then
+        let rows = commands.messages(sent).await.expect("messages");
+        let texts: Vec<Option<String>> = rows.into_iter().map(|row| row.text).collect();
+        assert_eq!(texts, [Some("hi".to_string())]);
     }
 
     /// The code of a device calling itself `name`, reachable nowhere real.

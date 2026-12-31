@@ -48,7 +48,7 @@ CLI.
 | Quote of a reaction | When the target is itself a reaction the quote is its emoji only: `😂 to "👍" zink:msg:<id>`. No nested quotes. |
 | Settings | Two switches, both off by default. *Show unattached reactions*: reactions with a missing target appear in the chat as lines of text — for debugging. *React to reactions*: enables it in the detail view. The chat itself never shows reactions as lines. |
 | Hostile input | Parsing returns `Option`, never panics. Anyone may type the convention by hand: that is reacting, attributed to the verified sender like any message. |
-| Unread and snippet | A reaction does not count as unread (the number on the chat-list row) and does not replace the row's preview line. |
+| Unread, snippet and order | A reaction does not count as unread (the number on the chat-list row), does not replace the row's preview line, and does not move the chat up the list. |
 | Notifications | Only for a `to` on an ordinary message one of my own keys sent: `Alice reacted 👍 to "…"`. A `fro` never notifies, and neither does a reaction to a reaction, whatever the settings. |
 | Old builds | Show each reaction as a line of text until updated. This is the intended fallback. |
 
@@ -63,8 +63,15 @@ CLI.
   reaction. CLI: `react`, `unreact`, `history --ids`; history prints chips
   under the target (`[👍 Bob, me] [🎉 Bob]`) and no line for an attached
   reaction. `data-encoding` is now a direct dependency of `zink-client`.
-- [ ] **S2 · Side effects.** Unread count, row snippet and notification rules
-  in `app/commands`.
+- [x] **S2 · Side effects.** 2026-12-31. In `zink-client`: a summary's
+  `last` and `last_timestamp_ms` are the newest message that is not a
+  reaction, so a reaction neither previews nor moves a chat up the list; the
+  read marker gains a `read-reactions` count beside `read-count`, and `unread`
+  sets reactions aside. Every message is opened only for a conversation with
+  arrivals since the last read. In `app/commands`: `messages` gives a reaction
+  no row, and `notify_arrivals` announces only a `to` on an ordinary message
+  of mine (`reacted 👍 to "see you at 8"`), via the new
+  `Client::reaction_target`. The CLI's `N message(s)` still counts reactions.
 - [ ] **S3 · UI.** Chips under a bubble with counts; a picker; tap a chip to
   add or remove your own; the detail view.
 - [ ] **S4 · Advanced settings.** *Show unattached reactions*; *react to

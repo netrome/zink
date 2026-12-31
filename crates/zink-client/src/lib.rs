@@ -42,8 +42,8 @@ pub use client::{
     AvatarReceipt, Client, ClientConfig, Contact, ConversationSummary, DeviceEvidence, Disavowal,
     Emoji, FlushReport, FriendView, HistoryMessage, Inbox, LastMessage, LearnedName, LensConflict,
     LensOffer, MAX_MESSAGE_REQUESTS, Names, OUTBOX_GIVE_UP_MS, PersonEntry, PersonId, Reachable,
-    Reaction, ReactionMessage, ReactionOp, ReactionVerb, Received, RecordMatch, RecordUpdate,
-    RecvReport, RelayFailure, RelayHealth, RelayResolution, RelaySource, RelayStatus,
+    Reaction, ReactionMessage, ReactionOp, ReactionTarget, ReactionVerb, Received, RecordMatch,
+    RecordUpdate, RecvReport, RelayFailure, RelayHealth, RelayResolution, RelaySource, RelayStatus,
     ReplyContacts, ResolvedName, SelfClaims, SendReceipt, StagedSend, SubjectAsk, WhoIsAnswer,
     WhoIsOutcome, is_op_frame, triage,
 };

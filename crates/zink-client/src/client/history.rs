@@ -29,7 +29,8 @@ pub struct ConversationSummary {
     /// build yet (pre-heal partial view).
     pub participants: Vec<PublicKey>,
     pub message_count: usize,
-    /// Largest wall-clock hint seen — display ordering only, never trusted.
+    /// The wall-clock hint of `last` — display ordering only, never
+    /// trusted. A reaction does not move a conversation up the list.
     pub last_timestamp_ms: u64,
     /// The contributing-contact rule (groups.md §6): a contact — or one of
     /// our own devices — has **authored** a message we hold here. Presence
@@ -43,18 +44,18 @@ pub struct ConversationSummary {
     /// When this device first stored anything here — our clock, not the
     /// sender's. What the requests queue orders and evicts by.
     pub first_seen_ms: u64,
-    /// The newest stored message (by wall-clock hint, matching
-    /// `last_timestamp_ms`) — what a list row previews. `None` only for
-    /// a summary built without envelopes (test fixtures). Wording is the
-    /// edge's policy.
+    /// The newest stored message that is not a reaction (by wall-clock
+    /// hint, matching `last_timestamp_ms`) — what a list row previews.
+    /// `None` only for a summary built without envelopes (test fixtures).
+    /// Wording is the edge's policy.
     pub last: Option<LastMessage>,
     /// My local name for this conversation, when I set one (project 6
     /// S6) — my lens, never transmitted. Whether it outranks the
     /// participant-derived label is the edge's policy.
     pub local_name: Option<String>,
     /// Stored messages this device hasn't rendered yet (project 6 S7):
-    /// `message_count` minus the read marker. Local presentation state;
-    /// how to badge it is the edge's policy.
+    /// `message_count` minus the read marker, reactions set aside. Local
+    /// presentation state; how to badge it is the edge's policy.
     pub unread: usize,
 }
 
@@ -321,32 +322,41 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
                 continue;
             }
             let participants = self.membership_of(id, &envelopes);
+            // Newest first, opening only until one is not a reaction.
+            let mut newest: Vec<&MessageEnvelope> = envelopes.iter().collect();
+            newest.sort_by_key(|envelope| envelope.core.timestamp_ms);
+            let last = newest
+                .iter()
+                .rev()
+                .find(|envelope| !self.is_reaction(envelope))
+                .or(newest.last())
+                .copied();
+            // Unread is counted only where something arrived since the
+            // last read: the one case that has to open every message.
+            let read = self.state.read_count(id).await;
+            let unread = if envelopes.len() > read {
+                let plain_read = read.saturating_sub(self.state.read_reactions(id).await);
+                (envelopes.len() - self.reaction_count(&envelopes)).saturating_sub(plain_read)
+            } else {
+                0
+            };
             summaries.push(ConversationSummary {
                 id,
                 participants: participants.into_iter().collect(),
                 message_count: envelopes.len(),
-                last_timestamp_ms: envelopes
-                    .iter()
-                    .map(|envelope| envelope.core.timestamp_ms)
-                    .max()
-                    .unwrap_or(0),
+                last_timestamp_ms: last.map_or(0, |envelope| envelope.core.timestamp_ms),
                 // Computed from the envelopes already in hand — asking
                 // `has_contributing_contact` here would re-read the whole
                 // conversation from disk, once per conversation, per render.
                 known: self.contributed_to(&envelopes, &contacts, &own),
                 first_seen_ms: self.state.first_seen_ms(id).await,
-                last: envelopes
-                    .iter()
-                    .max_by_key(|envelope| envelope.core.timestamp_ms)
-                    .map(|envelope| LastMessage {
-                        sender: envelope.core.sender,
-                        body: envelope.open(&self.device).ok(),
-                        has_blobs: !envelope.core.blob_refs.is_empty(),
-                    }),
+                last: last.map(|envelope| LastMessage {
+                    sender: envelope.core.sender,
+                    body: envelope.open(&self.device).ok(),
+                    has_blobs: !envelope.core.blob_refs.is_empty(),
+                }),
                 local_name: self.state.conversation_name(id).await,
-                unread: envelopes
-                    .len()
-                    .saturating_sub(self.state.read_count(id).await),
+                unread,
             });
         }
         summaries.sort_by_key(|summary| std::cmp::Reverse(summary.last_timestamp_ms));
@@ -375,8 +385,18 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
     /// renders the conversation — local presentation state, never
     /// transmitted; nothing here is a receipt to anyone.
     pub async fn mark_conversation_read(&self, conversation: MessageId) -> Result<(), Error> {
-        let count = self.state.load_envelopes(conversation).await?.len();
-        self.state.set_read_count(conversation, count).await
+        let envelopes = self.state.load_envelopes(conversation).await?;
+        if envelopes.len() == self.state.read_count(conversation).await {
+            return Ok(());
+        }
+        // Reactions first: a crash between the two writes leaves the old
+        // count, so the next render redoes both.
+        self.state
+            .set_read_reactions(conversation, self.reaction_count(&envelopes))
+            .await?;
+        self.state
+            .set_read_count(conversation, envelopes.len())
+            .await
     }
 
     /// Display rows for a participant set, deduped per *person* (S2,
@@ -455,12 +475,10 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
             .filter_map(|id| by_id.get(id))
             .map(|envelope| {
                 let body = envelope.open(&self.device);
-                // A reaction is text alone: with blobs it is a caption.
                 let op = body
                     .as_ref()
                     .ok()
-                    .filter(|_| envelope.core.blob_refs.is_empty())
-                    .and_then(|body| ReactionOp::parse(body));
+                    .and_then(|body| ReactionOp::of(envelope, body));
                 (*envelope, body, op)
             })
             .collect();

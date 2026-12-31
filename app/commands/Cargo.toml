@@ -28,6 +28,9 @@ zink-client = { version = "0.1.0", path = "../../crates/zink-client" }
 zink-protocol = { path = "../../crates/zink-protocol" }
 
 [dev-dependencies]
+# Seals a message "from a contact" for the notification tests; already in
+# the tree via zink-protocol.
+rand_core = { version = "0.6", features = ["getrandom"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 # Its own workspace root: built standalone, and never claimed by a workspace

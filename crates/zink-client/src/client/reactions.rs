@@ -83,6 +83,17 @@ pub struct ReactionOp {
 }
 
 impl ReactionOp {
+    /// What an opened message reacts with, if it is a reaction: text
+    /// alone — with blobs attached it is a caption.
+    pub fn of(envelope: &MessageEnvelope, body: &[u8]) -> Option<Self> {
+        envelope
+            .core
+            .blob_refs
+            .is_empty()
+            .then(|| Self::parse(body))
+            .flatten()
+    }
+
     /// A body that is exactly the convention; anything else — including
     /// hostile bytes — is `None`: plain text.
     pub fn parse(body: &[u8]) -> Option<Self> {
@@ -164,6 +175,16 @@ pub struct Reaction {
     /// The `to` message that put it there — what a reaction to this
     /// reaction targets.
     pub id: MessageId,
+}
+
+/// The message a reaction points at, as much as a notice about it needs.
+pub struct ReactionTarget {
+    pub sender: PublicKey,
+    /// Its text, cut as a reaction quotes it; empty when it has none.
+    pub quote: String,
+    pub has_blobs: bool,
+    /// Whether it is itself a reaction.
+    pub is_reaction: bool,
 }
 
 /// A history message that is itself a reaction.
@@ -249,6 +270,44 @@ impl<C: Clock, W: WallClock, N: Transport, R: Draw + Mint, S: Store> Client<C, W
         let contacts = self.reply_contacts(conversation).await?.contacts;
         self.stage_send_in(conversation, &contacts, body, vec![])
             .await
+    }
+
+    /// The held message a reaction targets; `None` when this conversation
+    /// does not hold it.
+    pub async fn reaction_target(
+        &self,
+        conversation: MessageId,
+        target: MessageId,
+    ) -> Option<ReactionTarget> {
+        let envelope = self.state.load_envelope(conversation, target).await.ok()?;
+        let body = envelope.open(&self.device).ok();
+        let op = body
+            .as_ref()
+            .and_then(|body| ReactionOp::of(&envelope, body));
+        Some(ReactionTarget {
+            sender: envelope.core.sender,
+            quote: body
+                .as_ref()
+                .map(|body| cut_quote(&quote_of(body)))
+                .unwrap_or_default(),
+            has_blobs: !envelope.core.blob_refs.is_empty(),
+            is_reaction: op.is_some(),
+        })
+    }
+
+    /// How many of these messages are reactions — what the unread count
+    /// sets aside.
+    pub(super) fn reaction_count(&self, envelopes: &[MessageEnvelope]) -> usize {
+        envelopes
+            .iter()
+            .filter(|envelope| self.is_reaction(envelope))
+            .count()
+    }
+
+    pub(super) fn is_reaction(&self, envelope: &MessageEnvelope) -> bool {
+        envelope
+            .open(&self.device)
+            .is_ok_and(|body| ReactionOp::of(envelope, &body).is_some())
     }
 
     /// The key standing for each sender's person — what makes a reaction
@@ -605,7 +664,7 @@ mod tests {
             recipients: vec![client.public_key()],
             seq: dag.next_seq(&author.public()),
             logical: dag.next_logical(),
-            timestamp_ms: T0,
+            timestamp_ms: T0 + 1,
             plaintext: body,
             blobs: vec![],
         };
@@ -745,6 +804,71 @@ mod tests {
         let history = me.history(conversation).await.expect("history");
         assert_eq!(history[0].reactions.len(), 1);
         assert_eq!(history[0].reactions[0].id, latest);
+    }
+
+    #[tokio::test]
+    async fn conversations__should_not_count_preview_or_lift_a_reaction() {
+        // Given: a conversation I have read
+        let (me, _net) = client().await;
+        let bob = DeviceKey::from_seed([2; 32]);
+        let conversation = conversation_with(&me, &bob).await;
+        me.mark_conversation_read(conversation).await.expect("read");
+
+        // When: a reaction arrives
+        let to = op("👍", ReactionVerb::To, conversation).body(None);
+        receive(&me, conversation, &bob, to).await;
+
+        // Then
+        let summary = me.conversations().await.expect("list").remove(0);
+        assert_eq!(summary.unread, 0);
+        assert_eq!(summary.last_timestamp_ms, T0);
+        let last = summary.last.expect("preview");
+        assert_eq!(last.body.as_deref(), Some(b"see you at 8".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn conversations__should_count_a_message_that_follows_a_read_reaction() {
+        // Given: a reaction, read
+        let (me, _net) = client().await;
+        let bob = DeviceKey::from_seed([2; 32]);
+        let conversation = conversation_with(&me, &bob).await;
+        let to = op("👍", ReactionVerb::To, conversation).body(None);
+        receive(&me, conversation, &bob, to).await;
+        me.mark_conversation_read(conversation).await.expect("read");
+
+        // When: a message and another reaction arrive
+        receive(&me, conversation, &bob, b"ok".to_vec()).await;
+        let to = op("🎉", ReactionVerb::To, conversation).body(None);
+        receive(&me, conversation, &bob, to).await;
+
+        // Then
+        let summary = me.conversations().await.expect("list").remove(0);
+        assert_eq!(summary.unread, 1);
+    }
+
+    #[tokio::test]
+    async fn reaction_target__should_say_whose_message_it_is_and_quote_it() {
+        // Given: my message, and bob's reaction to it
+        let (me, _net) = client().await;
+        let bob = DeviceKey::from_seed([2; 32]);
+        let conversation = conversation_with(&me, &bob).await;
+        let to = op("👍", ReactionVerb::To, conversation).body(None);
+        let reaction = receive(&me, conversation, &bob, to).await;
+
+        // When
+        let mine = me.reaction_target(conversation, conversation).await;
+        let his = me.reaction_target(conversation, reaction).await;
+        let missing = me.reaction_target(conversation, id(9)).await;
+
+        // Then
+        let mine = mine.expect("held");
+        assert_eq!(mine.sender, me.public_key());
+        assert_eq!(mine.quote, "see you at 8");
+        assert!(!mine.is_reaction && !mine.has_blobs);
+        let his = his.expect("held");
+        assert!(his.is_reaction);
+        assert_eq!(his.quote, "👍");
+        assert!(missing.is_none());
     }
 
     #[tokio::test]

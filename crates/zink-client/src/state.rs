@@ -194,6 +194,26 @@ impl<S: Store> ClientState<S> {
             .unwrap_or(0)
     }
 
+    /// How many of the `read_count` messages were reactions (project 17):
+    /// they never count as unread, so the baseline sets them aside.
+    pub async fn set_read_reactions(
+        &self,
+        conversation: MessageId,
+        count: usize,
+    ) -> Result<(), Error> {
+        self.write(
+            &read_reactions_path(conversation),
+            count.to_string().as_bytes(),
+        )
+        .await
+    }
+
+    pub async fn read_reactions(&self, conversation: MessageId) -> usize {
+        self.read_number(&read_reactions_path(conversation))
+            .await
+            .unwrap_or(0)
+    }
+
     /// All decodable envelopes stored under a conversation, unordered. A
     /// damaged entry is skipped with a warning, never fatal: the DAG then
     /// honestly reports the hole as a missing parent / seq gap. A
@@ -1339,6 +1359,10 @@ fn conversation_name_path(conversation: MessageId) -> String {
 
 fn read_count_path(conversation: MessageId) -> String {
     format!("{}/read-count", conversation_dir(conversation))
+}
+
+fn read_reactions_path(conversation: MessageId) -> String {
+    format!("{}/read-reactions", conversation_dir(conversation))
 }
 
 /// Beside the envelope, not under `outbox/`: scoped to the conversation
