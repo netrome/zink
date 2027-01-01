@@ -34,7 +34,7 @@ object Notifications {
   /** Has to come before anything posts. Again is harmless. */
   fun start(context: Context) {
     app = context.applicationContext
-    attach()
+    attach(app)
   }
 
   /** Without a `conversation`, a tap only opens the app. Rust calls this. */
@@ -72,8 +72,11 @@ object Notifications {
     intent.getStringExtra(CHAT)?.let { chatTapped(it) }
   }
 
-  /** Hands this object to Rust, for `post`. */
-  private external fun attach()
+  /**
+   * Hands this object to Rust, for `post`, and the application context,
+   * which iroh reads the network's DNS servers through.
+   */
+  private external fun attach(context: Context)
 
   /** Tells the UI, now or once it is up. */
   private external fun chatTapped(conversation: String)

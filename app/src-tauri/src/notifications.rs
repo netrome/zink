@@ -2,7 +2,7 @@
 //! which one was tapped.
 
 use std::panic::catch_unwind;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 use jni::objects::{GlobalRef, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
@@ -52,18 +52,42 @@ impl Poster {
     }
 }
 
-/// `Notifications.attach()`.
+/// `Notifications.attach(context: Context)`. Both starters of the process
+/// (the Activity, a push wake) call it before anything opens the client.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_se_blankfors_zink_Notifications_attach<'local>(
     env: JNIEnv<'local>,
     this: JObject<'local>,
+    context: JObject<'local>,
 ) {
-    if let (Ok(vm), Ok(kotlin)) = (env.get_java_vm(), env.new_global_ref(this)) {
+    if let (Ok(vm), Ok(kotlin), Ok(context)) = (
+        env.get_java_vm(),
+        env.new_global_ref(this),
+        env.new_global_ref(context),
+    ) {
         // A panic must not unwind into the JVM.
         let _ = catch_unwind(std::panic::AssertUnwindSafe(|| {
+            install_context(&vm, context);
             *POSTER.lock().expect("poster lock") = Some(Poster { vm, kotlin });
         }));
     }
+}
+
+/// Give iroh the JVM and the application context, once: its resolver
+/// reads the active network's DNS servers through them, and panics
+/// without (`iroh::dns::install_android_jni_context`).
+fn install_context(vm: &JavaVM, context: GlobalRef) {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        let vm = vm.get_java_vm_pointer().cast();
+        let context_object = context.as_obj().as_raw().cast();
+        // The pointers must stay valid until the process exits: the JVM
+        // does, and the reference is never released.
+        std::mem::forget(context);
+        // SAFETY: both pointers are valid for the life of the process, and
+        // `Once` makes this the only initialisation.
+        unsafe { iroh::dns::install_android_jni_context(vm, context_object) };
+    });
 }
 
 /// `Notifications.chatTapped(conversation: String)`.
