@@ -42,7 +42,7 @@ CLI.
 | Which op wins | For each (person, target, emoji): the op with the highest Lamport `logical`, ties broken by message id. `to` = present, `fro` = absent. Not per-sender `seq`: an add from the laptop and its removal from the phone are two sender keys, and only `logical` orders them (a removal that saw the add always has the higher value). Two ops that crossed in flight resolve the same way on every device that holds both. |
 | Person | The viewer's own clustering of keys, as everywhere else. Two viewers who cluster differently may count differently. |
 | Unattached | A reaction whose target is not held, or is in another conversation, attaches to nothing and is hidden by default. |
-| Detail view | Hover or tap a message's chips to open a list of its reactions: one entry per (person, emoji). Part of the base feature. |
+| Detail view | The ☺ button on a message opens one sheet: react, and below that who reacted with what. A chip is a toggle, so it cannot also open the list; on a desktop its tooltip names who. Part of the base feature. |
 | Reacting to a reaction | In the detail view only, behind an advanced setting. An entry stands for the winning `to` message, which has an id like any other; its own reactions show as tiny chips on the entry, and opening the entry shows the same detail view one level down. Any depth, one level drawn at a time. The fold is unchanged: it already attaches by id. |
 | A reaction that is taken back | Reactions on it attach to a message that is no longer shown, so they disappear with it. Adding the same emoji again is a new message and starts empty. |
 | Quote of a reaction | When the target is itself a reaction the quote is its emoji only: `😂 to "👍" zink:msg:<id>`. No nested quotes. |
@@ -72,8 +72,13 @@ CLI.
   no row, and `notify_arrivals` announces only a `to` on an ordinary message
   of mine (`reacted 👍 to "see you at 8"`), via the new
   `Client::reaction_target`. The CLI's `N message(s)` still counts reactions.
-- [ ] **S3 · UI.** Chips under a bubble with counts; a picker; tap a chip to
-  add or remove your own; the detail view.
+- [x] **S3 · UI.** 2026-12-31: built; **owed: a look on a phone and in a
+  desktop window** — checked here only as a headless render of the styles.
+  A `react` command (staged like a send) and `reactions` on the `Message`
+  DTO. `app/ui/src/reactions.rs`: chips under the bubble, mine tinted, a tap
+  adds or takes back; a ☺ button in the sender line (shown on hover where
+  there is a pointer) opens a sheet from the bottom with six quick emoji, a
+  box for any other, and who reacted with what. Picking closes the sheet.
 - [ ] **S4 · Advanced settings.** *Show unattached reactions*; *react to
   reactions* — tiny chips on a detail-view entry, react to an entry, open it
   one level down.

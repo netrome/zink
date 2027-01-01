@@ -16,6 +16,7 @@ mod people;
 mod person;
 mod picker;
 mod profile;
+mod reactions;
 mod scanner;
 #[cfg(feature = "web")]
 mod web;

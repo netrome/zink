@@ -123,7 +123,9 @@ appear at trust moments.
 **Buttons — three roles, not one:** `primary` (filled violet), `secondary`
 (ghost/outline), `danger` (red, e.g. repudiate). Inline row actions (who is? /
 vouch / repudiate) are small ghost buttons, not stacked full-width blocks.
-All interactive targets ≥ `--tap`.
+All interactive targets ≥ `--tap`. The one exception is a reaction chip
+(project 17), 2rem high: several sit under one bubble, and the sheet behind
+☺ does the same with full-size buttons.
 
 **Icons** (`app/ui/src/icons.rs`): a few inline SVG strokes in the text
 colour, no dependency. The tab bar and the one main action of a profile have

@@ -15,8 +15,9 @@ use data_encoding::BASE64;
 use zink_app_dto::{
     AddPreview, AppState, BlobInfo, ContactRow, Conversation, ConversationMembers, DeviceCard,
     DeviceRow, FriendLens, Inbox, Key, LabelConflict, MailboxAnswers, MemberRow, Message,
-    OutgoingImage, PersonInfo, PersonPage, PersonRef, QrPayload, RecordPreview, RelayOffer,
-    RelayRow, SiblingOffer, StrangerInfo, SubjectAsk, UnknownMember, WhoIsCandidate, WhoIsReport,
+    OutgoingImage, PersonInfo, PersonPage, PersonRef, QrPayload, Reaction, RecordPreview,
+    RelayOffer, RelayRow, SiblingOffer, StrangerInfo, SubjectAsk, UnknownMember, WhoIsCandidate,
+    WhoIsReport,
 };
 use zink_client::{
     Client, Error, Names, PersonEntry, PersonId, PresenceEvent, ReactionOp, ReactionVerb,
@@ -942,6 +943,20 @@ impl<E: Edge> Commands<E> {
                 }),
                 crossed: message.crossed,
                 merged: message.merged,
+                reactions: message
+                    .reactions
+                    .iter()
+                    .map(|reaction| Reaction {
+                        emoji: reaction.emoji.to_string(),
+                        by: if reaction.by == me {
+                            "me".to_string()
+                        } else {
+                            label(&names, &reaction.by)
+                        },
+                        mine: reaction.by == me,
+                        id: hex::encode(&reaction.id.0),
+                    })
+                    .collect(),
                 blobs: message
                     .blob_refs
                     .iter()
@@ -1062,6 +1077,40 @@ impl<E: Edge> Commands<E> {
             }
         });
         Ok(conversation)
+    }
+
+    /// React to a message, or with `remove` take a reaction back (project
+    /// 17). Staged like a send: stored when this returns, delivered off the
+    /// command's path.
+    pub async fn react(
+        &self,
+        conversation: String,
+        message: String,
+        emoji: String,
+        remove: bool,
+    ) -> Result<(), String> {
+        let client = self.client().await?;
+        let verb = if remove {
+            ReactionVerb::Fro
+        } else {
+            ReactionVerb::To
+        };
+        let staged = client
+            .stage_reaction(
+                parse_id(&conversation)?,
+                parse_id(&message)?,
+                emoji.trim().parse()?,
+                verb,
+            )
+            .await?;
+        let edge = self.edge.clone();
+        n0_future::task::spawn(async move {
+            if let Err(error) = client.deliver(&staged).await {
+                tracing::warn!(%error, "reaction delivery queued for retry");
+            }
+            edge.new_messages(1);
+        });
+        Ok(())
     }
 
     /// Set this device's avatar from a webview-downscaled image (D1d):
@@ -1403,6 +1452,7 @@ impl<E: Edge> Commands<E> {
             messages(conversation),
             fetch_blob(conversation, message, hash),
             send_message(conversation, to, add, text, image),
+            react(conversation, message, emoji, remove),
             set_avatar(image),
             avatar(subject),
             unknown_members(conversation),
@@ -2392,6 +2442,60 @@ mod tests {
         assert_eq!(removed, [""; 0]);
         assert_eq!(nested, [""; 0]);
         assert_eq!(stray, [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn react__should_put_my_reaction_on_the_message_and_take_it_back() {
+        // Given: my message to bob
+        let commands = commands("react");
+        let bob = add(&commands, 23, "Bob").await;
+        let sent = commands
+            .send_message(None, Some(vec![bob.id]), None, "hi".to_string(), None)
+            .await
+            .expect("send");
+        let reactions = async || {
+            let mut rows = commands.messages(sent.clone()).await.expect("messages");
+            rows.remove(0).reactions
+        };
+
+        // When
+        commands
+            .react(sent.clone(), sent.clone(), " 👍 ".to_string(), false)
+            .await
+            .expect("react");
+        let added = reactions().await;
+        commands
+            .react(sent.clone(), sent.clone(), "👍".to_string(), true)
+            .await
+            .expect("unreact");
+        let removed = reactions().await;
+
+        // Then
+        assert_eq!(added.len(), 1);
+        assert_eq!(
+            (added[0].emoji.as_str(), added[0].by.as_str(), added[0].mine),
+            ("👍", "me", true)
+        );
+        assert!(removed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn react__should_refuse_a_word() {
+        // Given
+        let commands = commands("react-word");
+        let bob = add(&commands, 24, "Bob").await;
+        let sent = commands
+            .send_message(None, Some(vec![bob.id]), None, "hi".to_string(), None)
+            .await
+            .expect("send");
+
+        // When
+        let result = commands
+            .react(sent.clone(), sent, "lol".to_string(), false)
+            .await;
+
+        // Then
+        assert!(result.is_err_and(|error| error.contains("not an emoji")));
     }
 
     #[tokio::test]

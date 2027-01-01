@@ -7,6 +7,7 @@ use zink_app_dto::{AppState, ConversationMembers, Key, Message, OutgoingImage, U
 
 use crate::icons::{self, Glyph, IconButton};
 use crate::picker::{PeoplePicker, picked};
+use crate::reactions::{Chips, ReactionSheet};
 use crate::{avatar_data_url, image, invoke};
 
 /// Fetch one blob of a stored message as a display-ready data URL.
@@ -234,6 +235,33 @@ pub(crate) fn ChatView(
             }
         }
     });
+
+    // Reactions (project 17): the message whose sheet is open, and the
+    // one act — add mine, or take it back.
+    let reacting = RwSignal::new(None::<String>);
+    let react = move |message: String, emoji: String, remove: bool| {
+        reacting.set(None);
+        let id = conversation.get_value();
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args<'a> {
+                conversation: &'a str,
+                message: &'a str,
+                emoji: &'a str,
+                remove: bool,
+            }
+            let args = Args {
+                conversation: &id,
+                message: &message,
+                emoji: &emoji,
+                remove,
+            };
+            match invoke::invoke::<serde::de::IgnoredAny>("react", &args).await {
+                Ok(_) => reload_messages(id),
+                Err(e) => err(e),
+            }
+        });
+    };
 
     let open_full = move |message_id: String, hash: String| {
         viewer.set(Some(String::new())); // loading
@@ -749,6 +777,8 @@ pub(crate) fn ChatView(
                             } else {
                                 String::new()
                             };
+                            let reactions = message.reactions.clone();
+                            let (sheet_id, chips_id) = (message.id.clone(), message.id.clone());
                             let avatar_key = (!message.mine).then(|| message.sender_key.clone());
                             let deltas: Vec<String> = message
                                 .joined
@@ -806,6 +836,14 @@ pub(crate) fn ChatView(
                                             }
                                                 .into_any(),
                                         })}
+                                        <button
+                                            class="react-button"
+                                            title="react"
+                                            aria-label="react"
+                                            on:click=move |_| reacting.set(Some(sheet_id.clone()))
+                                        >
+                                            <Glyph icon=icons::REACT />
+                                        </button>
                                     </span>
                                     {(!deltas.is_empty())
                                         .then(|| view! { <div class="dim">{deltas.join(" · ")}</div> })}
@@ -813,6 +851,10 @@ pub(crate) fn ChatView(
                                     {body.map(|text| view! { <div>{text}</div> })}
                                     {unopenable
                                         .then(|| view! { <div class="dim">"🔒 can't read this yet"</div> })}
+                                    <Chips
+                                        reactions=reactions
+                                        toggle=move |emoji, remove| react(chips_id.clone(), emoji, remove)
+                                    />
                                 </div>
                             }
                         })
@@ -828,6 +870,22 @@ pub(crate) fn ChatView(
                     err=err
                 />
             </div>
+            {move || {
+                let id = reacting.get()?;
+                let reactions = messages.with(|messages| {
+                    messages
+                        .iter()
+                        .find(|message| message.id == id)
+                        .map(|message| message.reactions.clone())
+                })?;
+                Some(view! {
+                    <ReactionSheet
+                        reactions=reactions
+                        toggle=move |emoji, remove| react(id.clone(), emoji, remove)
+                        close=move || reacting.set(None)
+                    />
+                })
+            }}
             {move || {
                 viewer
                     .get()
@@ -935,7 +993,7 @@ pub(crate) fn Composer(
 }
 
 /// Coarse-pointer (touch) detection — the Enter-to-send policy's input.
-fn touch_device() -> bool {
+pub(crate) fn touch_device() -> bool {
     window()
         .match_media("(pointer: coarse)")
         .ok()

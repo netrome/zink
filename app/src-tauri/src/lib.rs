@@ -439,6 +439,17 @@ async fn fetch_blob(
 }
 
 #[tauri::command]
+async fn react(
+    commands: State<'_, Shared>,
+    conversation: String,
+    message: String,
+    emoji: String,
+    remove: bool,
+) -> Result<(), String> {
+    commands.react(conversation, message, emoji, remove).await
+}
+
+#[tauri::command]
 async fn send_message(
     commands: State<'_, Shared>,
     conversation: Option<String>,
@@ -634,6 +645,7 @@ pub fn run() {
             name_conversation,
             messages,
             send_message,
+            react,
             fetch_blob,
             refresh,
             who_is,

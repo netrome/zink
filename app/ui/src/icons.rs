@@ -26,6 +26,10 @@ pub(crate) const CODE: Icon =
 pub(crate) const PHOTO: Icon = Icon("M4 5h16v14H4zM4 16l4.5-4.5 4 4 2.5-2.5 5 5M15.5 9h.01");
 /// A paper plane.
 pub(crate) const SEND: Icon = Icon("M20 4L3.5 10.5l7 3 3 7zM10.5 13.5L20 4");
+/// A smiling face.
+pub(crate) const REACT: Icon = Icon(
+    "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M9 10h.01M15 10h.01M8.5 14.5c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2",
+);
 pub(crate) const EDIT: Icon = Icon("M4 20l1-4L16 5l3 3L8 19zM13.5 7.5l3 3");
 
 /// The drawing itself, for beside a text that says what it means.

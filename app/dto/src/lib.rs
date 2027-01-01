@@ -447,6 +447,19 @@ pub struct Message {
     /// most mailbox-path messages arrive fine and never say so. No greyed
     /// ticks, no "undelivered" state; `pending` is the only negative cue.
     pub confirmed: Vec<String>,
+    /// The reactions standing on this message (project 17), oldest first.
+    pub reactions: Vec<Reaction>,
+}
+
+/// One person's reaction on a message.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Reaction {
+    pub emoji: String,
+    /// Who, as a label ("me", a petname, or short hex).
+    pub by: String,
+    pub mine: bool,
+    /// The message that made it, hex — what a reaction to it would target.
+    pub id: String,
 }
 
 /// One unknown member of a conversation — the "a wild key appeared"
