@@ -46,7 +46,10 @@ opt-level = "s"     # optimize for size; "z" shaves a bit more at some speed cos
 lto = "thin"
 codegen-units = 1
 strip = true
-panic = "abort"
+# Panics unwind, as in a debug build: on Android iroh's DNS setup catches one
+# from hickory-resolver (no ndk context is installed) and falls back, and the
+# JNI entry points catch theirs. With `panic = "abort"` the first of those
+# killed the app at startup.
 
 # Its own workspace root: built standalone, and never claimed by a workspace
 # in a parent directory (a git worktree nested in another checkout).

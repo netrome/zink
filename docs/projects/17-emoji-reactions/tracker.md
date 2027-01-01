@@ -72,14 +72,15 @@ CLI.
   no row, and `notify_arrivals` announces only a `to` on an ordinary message
   of mine (`reacted 👍 to "see you at 8"`), via the new
   `Client::reaction_target`. The CLI's `N message(s)` still counts reactions.
-- [x] **S3 · UI.** 2026-12-31; seen working in the app 2027-01-01.
+- [x] **S3 · UI.** 2026-12-31; seen working on a phone and on the desktop
+  2027-01-01.
   A `react` command (staged like a send) and `reactions` on the `Message`
   DTO. `app/ui/src/reactions.rs`: chips under the bubble, mine tinted, a tap
   adds or takes back; a ☺ button in the sender line (shown on hover where
   there is a pointer) opens a sheet from the bottom with six quick emoji, a
   box for any other, and who reacted with what. Picking closes the sheet.
-- [x] **S4 · Advanced settings.** 2027-01-01; seen working in the app the
-  same day. Two ticks under *reactions* on the settings page, kept in
+- [x] **S4 · Advanced settings.** 2027-01-01; seen working on a phone and on
+  the desktop the same day. Two ticks under *reactions* on the settings page, kept in
   `localStorage` like the web app's address. *Show unattached reactions*:
   `messages` takes `unattached` and then gives such a reaction a row of
   text. *React to reactions*: the `Reaction` DTO carries what stands on it;
