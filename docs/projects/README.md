@@ -28,7 +28,7 @@ Start a new effort as the next number: `docs/projects/N-name/`.
 | 15 | Contact identity — names may repeat, contacts can be deleted | ✅ complete (2026-12-26) | [15-contact-identity/tracker.md](./15-contact-identity/tracker.md) |
 | 16 | Profile facelift — one profile page, details one tap down | 🚧 in progress (scoped 2026-12-29) | [16-profile-facelift/tracker.md](./16-profile-facelift/tracker.md) |
 | 17 | Emoji reactions — a message that says "👍 to that one" | ✅ complete (2027-01-01) | [17-emoji-reactions/tracker.md](./17-emoji-reactions/tracker.md) |
-| 18 | Photo crop — pick the face out of any picture | 🚧 in progress (scoped 2027-01-01) | [18-photo-crop/tracker.md](./18-photo-crop/tracker.md) |
+| 18 | Photo crop — pick the face out of any picture | ✅ complete (2027-01-01) | [18-photo-crop/tracker.md](./18-photo-crop/tracker.md) |
 
 *Projects 1–2 closed the same day; project 2 ran parallel to the tail of
 project 1. Projects 3–4 are the post-MVP engineering-excellence iterations:

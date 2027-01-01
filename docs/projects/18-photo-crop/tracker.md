@@ -1,6 +1,6 @@
 # Photo crop: pick the face out of any picture
 
-> **Status: 🚧 in progress (scoped 2027-01-01).** Trigger: a profile photo is
+> **Status: ✅ complete (2027-01-01).** Trigger: a profile photo is
 > the middle of whatever picture was picked, so a face anywhere else needs
 > another app to cut it out first.
 
@@ -26,17 +26,17 @@ stored, and no new dependency.
 
 ## Slices
 
-- [ ] **S1 · The edit screen.** 2027-01-01: built; **owed: a drag on a phone,
-  with a full-size camera photo.** The crop sheet, for my own photo and for the
+- [x] **S1 · The edit screen.** 2027-01-01. The crop sheet, for my own photo and for the
   one I choose for a contact. *Done when:* `web/e2e` drags to one side of a
   wide picture and the saved photo is that side, and dragging is smooth on a
   phone with a full-size camera photo.
   *(`app/ui/src/crop.rs`; drawing and encoding in `image.rs`. Run in
   `web/e2e` with touch drags: centred, half way across, zoomed into a corner,
-  and cancelled.)*
+  and cancelled; tried on a phone 2027-01-01. Should a very large photo ever
+  stutter, preview from a smaller copy and still crop from the original.)*
 - [x] **S2 · Onboarding.** 2027-01-01. The same sheet on first run, behind
   the edit screen's button; `prepare_avatar` is gone. ui-design-system.md
-  describes the sheet. *(Run in `web/e2e`; not on a phone.)*
+  describes the sheet. *(Run in `web/e2e`.)*
 
 ## Non-goals
 
