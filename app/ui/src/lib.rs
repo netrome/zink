@@ -188,9 +188,11 @@ fn App() -> impl IntoView {
             #[derive(Serialize)]
             struct Args<'a> {
                 conversation: &'a str,
+                unattached: bool,
             }
             let args = Args {
                 conversation: &conversation,
+                unattached: reactions::Switch::Unattached.on(),
             };
             match invoke::invoke::<Vec<Message>>("messages", &args).await {
                 Ok(list) => messages.set(list),

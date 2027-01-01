@@ -171,6 +171,12 @@
     .quick button { width: var(--tap); padding: 0; margin: 0; font-size: 1.375rem; }
     .reacted { display: flex; align-items: center; gap: .6rem; min-height: var(--tap); }
     .reacted-emoji { font-size: 1.375rem; width: var(--tap); text-align: center; }
+    /* Reactions to reactions (an advanced setting): an entry per reaction
+       leads one level down, and wears what stands on it as tiny chips. */
+    .reacted.link-row > :first-child { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+    .tiny { padding: 0 .35rem; border-radius: 999px; font-size: var(--text-xs, .75rem);
+            color: var(--text); background: var(--surface-alt); border: 1px solid var(--border); }
+    .tiny.mine { border-color: var(--accent); background: var(--accent-weak); }
     .compose { margin-top: auto; padding-top: .5rem; }
     /* One composer row (S3): 📎 | textarea | send. */
     .composer-row { display: flex; gap: .4rem; align-items: flex-end; margin: .2rem 0 .4rem; }

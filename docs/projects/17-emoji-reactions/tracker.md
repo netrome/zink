@@ -43,7 +43,7 @@ CLI.
 | Person | The viewer's own clustering of keys, as everywhere else. Two viewers who cluster differently may count differently. |
 | Unattached | A reaction whose target is not held, or is in another conversation, attaches to nothing and is hidden by default. |
 | Detail view | The ☺ button on a message opens one sheet: react, and below that who reacted with what. A chip is a toggle, so it cannot also open the list; on a desktop its tooltip names who. Part of the base feature. |
-| Reacting to a reaction | In the detail view only, behind an advanced setting. An entry stands for the winning `to` message, which has an id like any other; its own reactions show as tiny chips on the entry, and opening the entry shows the same detail view one level down. Any depth, one level drawn at a time. The fold is unchanged: it already attaches by id. |
+| Reacting to a reaction | In the detail view only, behind an advanced setting. An entry stands for the winning `to` message, which has an id like any other; its own reactions show as tiny chips on the entry, and opening the entry shows the same detail view one level down. One level drawn at a time, eight levels down at most: a peer can chain reactions without end, and the UI reads them nested. The fold is unchanged: it already attaches by id. |
 | A reaction that is taken back | Reactions on it attach to a message that is no longer shown, so they disappear with it. Adding the same emoji again is a new message and starts empty. |
 | Quote of a reaction | When the target is itself a reaction the quote is its emoji only: `😂 to "👍" zink:msg:<id>`. No nested quotes. |
 | Settings | Two switches, both off by default. *Show unattached reactions*: reactions with a missing target appear in the chat as lines of text — for debugging. *React to reactions*: enables it in the detail view. The chat itself never shows reactions as lines. |
@@ -79,9 +79,13 @@ CLI.
   adds or takes back; a ☺ button in the sender line (shown on hover where
   there is a pointer) opens a sheet from the bottom with six quick emoji, a
   box for any other, and who reacted with what. Picking closes the sheet.
-- [ ] **S4 · Advanced settings.** *Show unattached reactions*; *react to
-  reactions* — tiny chips on a detail-view entry, react to an entry, open it
-  one level down.
+- [x] **S4 · Advanced settings.** 2027-01-01: built; **owed: the same look
+  as S3.** Two ticks under *reactions* on the settings page, kept in
+  `localStorage` like the web app's address. *Show unattached reactions*:
+  `messages` takes `unattached` and then gives such a reaction a row of
+  text. *React to reactions*: the `Reaction` DTO carries what stands on it;
+  the sheet lists one entry per reaction with tiny chips, a tap opens it one
+  level down with a way back, and reacting there keeps the sheet open.
 - [ ] **Docs.** `docs/design/reactions.md`: the convention and the fold rule,
   for other client authors.
 

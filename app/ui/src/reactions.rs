@@ -5,6 +5,93 @@ use leptos::prelude::*;
 use zink_app_dto::Reaction;
 
 use crate::chat::touch_device;
+use crate::icons::{self, Glyph, IconButton};
+use crate::person::Shell;
+use crate::widgets::Tick;
+
+/// An advanced switch of this install's UI, off until turned on. Kept in
+/// `localStorage`: it decides what is drawn, nothing else.
+#[derive(Clone, Copy)]
+pub(crate) enum Switch {
+    /// A reaction whose target is not held shows as a line of text.
+    Unattached,
+    /// The sheet reacts to reactions, and shows what stands on them.
+    ReactToReactions,
+}
+
+impl Switch {
+    fn key(self) -> &'static str {
+        match self {
+            Switch::Unattached => "zink.unattached-reactions",
+            Switch::ReactToReactions => "zink.react-to-reactions",
+        }
+    }
+
+    pub(crate) fn on(self) -> bool {
+        let storage = window().local_storage().ok().flatten();
+        storage.is_some_and(|storage| storage.get_item(self.key()).ok().flatten().is_some())
+    }
+
+    fn set(self, on: bool) -> Result<(), String> {
+        let storage = window().local_storage().ok().flatten();
+        let storage = storage.ok_or("this device cannot keep settings")?;
+        if on {
+            storage.set_item(self.key(), "on")
+        } else {
+            storage.remove_item(self.key())
+        }
+        .map_err(|_| "could not save it".to_string())
+    }
+}
+
+/// The two switches, as a part of the settings page.
+pub(crate) fn settings(shell: Shell) -> impl IntoView {
+    let tick = move |switch: Switch, label: &'static str| {
+        let on = RwSignal::new(switch.on());
+        let change = move |ticked: bool| match switch.set(ticked) {
+            Ok(()) => {
+                on.set(ticked);
+                shell.ok.run(("saved".to_string(),));
+            }
+            Err(e) => {
+                // The checkbox has already moved: draw it back.
+                on.set(switch.on());
+                shell.err.run((e,));
+            }
+        };
+        move || view! { <Tick label=label.to_string() ticked=on.get() change=change /> }
+    };
+    view! {
+        <h3>"reactions"</h3>
+        {tick(Switch::ReactToReactions, "react to reactions")}
+        <div class="dim">
+            "in a message's reactions, tap one to react to it. others see that only with this on too"
+        </div>
+        {tick(Switch::Unattached, "show unattached reactions")}
+        <div class="dim">
+            "a reaction to a message this device doesn't have shows as a line of text"
+        </div>
+    }
+}
+
+/// Where the sheet stands: the reactions reached from a message's by
+/// following `path` (ids of reactions, each standing on the one before),
+/// and those that stand on the last. A step that is gone, say a reaction
+/// taken back, ends the walk where it is.
+pub(crate) fn descend<'a>(
+    mut reactions: &'a [Reaction],
+    path: &[String],
+) -> (Vec<&'a Reaction>, &'a [Reaction]) {
+    let mut trail = Vec::new();
+    for id in path {
+        let Some(next) = reactions.iter().find(|reaction| reaction.id == *id) else {
+            break;
+        };
+        trail.push(next);
+        reactions = &next.reactions;
+    }
+    (trail, reactions)
+}
 
 /// What the sheet offers without a keyboard.
 const QUICK: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
@@ -72,12 +159,16 @@ pub(crate) fn Chips(
     })
 }
 
-/// One message's reactions, from the bottom of the screen: react, and see
-/// who did.
+/// The reactions on one message, or on one reaction (`on`: its emoji and
+/// whose), from the bottom of the screen: react, and see who did. With
+/// `open`, each reaction is an entry of its own that leads one level down.
 #[component]
 pub(crate) fn ReactionSheet(
     reactions: Vec<Reaction>,
+    on: Option<(String, String)>,
     toggle: impl Fn(String, bool) + Clone + Send + 'static,
+    open: Option<Callback<String>>,
+    up: impl Fn() + Copy + Send + 'static,
     close: impl Fn() + Copy + Send + 'static,
 ) -> impl IntoView {
     let chips = chips(&reactions);
@@ -114,6 +205,49 @@ pub(crate) fn ReactionSheet(
             let _ = other_box.focus();
         }
     });
+    let who = match open {
+        Some(open) => reactions
+            .into_iter()
+            .map(|reaction| {
+                let id = reaction.id;
+                let tiny = self::chips(&reaction.reactions)
+                    .into_iter()
+                    .map(|chip| {
+                        view! {
+                            <span class=if chip.mine { "tiny mine" } else { "tiny" }>
+                                {chip.emoji}
+                                " "
+                                {chip.by.len()}
+                            </span>
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                view! {
+                    <button class="reacted link-row" on:click=move |_| open.run(id.clone())>
+                        <span>
+                            <span class="reacted-emoji">{reaction.emoji}</span>
+                            {reaction.by}
+                            {tiny}
+                        </span>
+                        <Glyph icon=icons::FORWARD />
+                    </button>
+                }
+                .into_any()
+            })
+            .collect::<Vec<_>>(),
+        None => chips
+            .into_iter()
+            .map(|chip| {
+                view! {
+                    <div class="reacted">
+                        <span class="reacted-emoji">{chip.emoji}</span>
+                        <span>{chip.by.join(", ")}</span>
+                    </div>
+                }
+                .into_any()
+            })
+            .collect::<Vec<_>>(),
+    };
     view! {
         <div class="sheet-back" on:click=move |_| close()>
             <div
@@ -122,6 +256,16 @@ pub(crate) fn ReactionSheet(
                 aria-label="reactions"
                 on:click=|ev| ev.stop_propagation()
             >
+                {on
+                    .map(|(emoji, by)| {
+                        view! {
+                            <div class="reacted">
+                                <IconButton icon=icons::BACK name="back" press=up />
+                                <span class="reacted-emoji">{emoji}</span>
+                                <span>{by}</span>
+                            </div>
+                        }
+                    })}
                 <div class="quick">{quick}</div>
                 <div class="composer-row">
                     <input
@@ -139,18 +283,55 @@ pub(crate) fn ReactionSheet(
                         "react"
                     </button>
                 </div>
-                {chips
-                    .into_iter()
-                    .map(|chip| {
-                        view! {
-                            <div class="reacted">
-                                <span class="reacted-emoji">{chip.emoji}</span>
-                                <span>{chip.by.join(", ")}</span>
-                            </div>
-                        }
-                    })
-                    .collect::<Vec<_>>()}
+                {who}
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+    use zink_app_dto::Reaction;
+
+    use super::descend;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    fn reaction(id: &str, reactions: Vec<Reaction>) -> Reaction {
+        Reaction {
+            emoji: "👍".to_string(),
+            by: "Bob".to_string(),
+            mine: false,
+            id: id.to_string(),
+            reactions,
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn descend__should_stop_at_a_reaction_that_is_gone() {
+        // Given
+        let reactions = [reaction(
+            "a",
+            vec![reaction("b", vec![reaction("c", vec![])])],
+        )];
+        let ids = |path: &[&str]| {
+            let path: Vec<String> = path.iter().map(|id| id.to_string()).collect();
+            let (trail, on_last) = descend(&reactions, &path);
+            let trail: Vec<&str> = trail.iter().map(|at| at.id.as_str()).collect();
+            let on_last: Vec<&str> = on_last.iter().map(|at| at.id.as_str()).collect();
+            (trail, on_last)
+        };
+
+        // When
+        let top = ids(&[]);
+        let down = ids(&["a", "b"]);
+        let gone = ids(&["a", "x", "c"]);
+
+        // Then
+        assert_eq!(top, (vec![], vec!["a"]));
+        assert_eq!(down, (vec!["a", "b"], vec!["c"]));
+        assert_eq!(gone, (vec!["a"], vec!["b"]));
     }
 }

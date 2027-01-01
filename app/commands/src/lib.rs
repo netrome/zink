@@ -856,8 +856,14 @@ impl<E: Edge> Commands<E> {
         Ok(rows)
     }
 
-    /// One conversation's messages, linearized, petname-labelled.
-    pub async fn messages(&self, conversation: String) -> Result<Vec<Message>, String> {
+    /// One conversation's messages, linearized, petname-labelled. With
+    /// `unattached`, a reaction whose target is not held here is a row of
+    /// text like any other (project 17); otherwise it shows nowhere.
+    pub async fn messages(
+        &self,
+        conversation: String,
+        unattached: bool,
+    ) -> Result<Vec<Message>, String> {
         // A message owed longer than this is rendered "can't reach their
         // relay" instead of "sending…" (R3) — long enough that a relay restart
         // or a slow flush never alarms, short enough to be actionable. Edge
@@ -885,9 +891,21 @@ impl<E: Edge> Commands<E> {
                     .unwrap_or_else(|| hex::encode(&key.0)[..8].to_string())
             })
         };
-        Ok(client
-            .history(conversation)
-            .await?
+        let history = client.history(conversation).await?;
+        // What stands on each reaction, for the reactions to reactions.
+        let on_reactions: BTreeMap<MessageId, Vec<zink_client::Reaction>> = history
+            .iter()
+            .filter(|message| message.reaction.is_some() && !message.reactions.is_empty())
+            .map(|message| (message.id, message.reactions.clone()))
+            .collect();
+        let by = |key: &PublicKey| {
+            if *key == me {
+                "me".to_string()
+            } else {
+                label(&names, key)
+            }
+        };
+        Ok(history
             .into_iter()
             // Op frames render as nothing in the chat (lens-sync.md §2) —
             // whatever the author; effects are gated elsewhere.
@@ -898,7 +916,10 @@ impl<E: Edge> Commands<E> {
                     .is_ok_and(|body| zink_client::is_op_frame(body))
             })
             // A reaction is not a row (project 17): it shows on its target.
-            .filter(|message| message.reaction.is_none())
+            .filter(|message| match &message.reaction {
+                None => true,
+                Some(reaction) => unattached && !reaction.attached,
+            })
             .map(|message| Message {
                 id: hex::encode(&message.id.0),
                 conversation: hex::encode(&conversation.0),
@@ -943,20 +964,13 @@ impl<E: Edge> Commands<E> {
                 }),
                 crossed: message.crossed,
                 merged: message.merged,
-                reactions: message
-                    .reactions
-                    .iter()
-                    .map(|reaction| Reaction {
-                        emoji: reaction.emoji.to_string(),
-                        by: if reaction.by == me {
-                            "me".to_string()
-                        } else {
-                            label(&names, &reaction.by)
-                        },
-                        mine: reaction.by == me,
-                        id: hex::encode(&reaction.id.0),
-                    })
-                    .collect(),
+                reactions: reaction_tree(
+                    &message.reactions,
+                    &on_reactions,
+                    &me,
+                    &by,
+                    REACTION_DEPTH,
+                ),
                 blobs: message
                     .blob_refs
                     .iter()
@@ -1449,7 +1463,7 @@ impl<E: Edge> Commands<E> {
             name_conversation(conversation, name),
             person_conversations(id),
             conversations_with(to),
-            messages(conversation),
+            messages(conversation, unattached),
             fetch_blob(conversation, message, hash),
             send_message(conversation, to, add, text, image),
             react(conversation, message, emoji, remove),
@@ -2105,6 +2119,33 @@ fn parse_id(id_hex: &str) -> Result<MessageId, String> {
 }
 
 /// Petname if the key belongs to a stored contact, else short hex.
+/// How many levels of reactions to reactions one message carries. A peer
+/// can chain them without end; the UI reads them as nested JSON.
+const REACTION_DEPTH: usize = 8;
+
+/// `reactions` with what stands on each of them, `depth` levels down.
+fn reaction_tree(
+    reactions: &[zink_client::Reaction],
+    on_reactions: &BTreeMap<MessageId, Vec<zink_client::Reaction>>,
+    me: &PublicKey,
+    by: &impl Fn(&PublicKey) -> String,
+    depth: usize,
+) -> Vec<Reaction> {
+    reactions
+        .iter()
+        .map(|reaction| Reaction {
+            emoji: reaction.emoji.to_string(),
+            by: by(&reaction.by),
+            mine: reaction.by == *me,
+            id: hex::encode(&reaction.id.0),
+            reactions: match (depth.checked_sub(1), on_reactions.get(&reaction.id)) {
+                (Some(depth), Some(nested)) => reaction_tree(nested, on_reactions, me, by, depth),
+                _ => Vec::new(),
+            },
+        })
+        .collect()
+}
+
 fn label(names: &Names, key: &PublicKey) -> String {
     names
         .of(key)
@@ -2454,7 +2495,10 @@ mod tests {
             .await
             .expect("send");
         let reactions = async || {
-            let mut rows = commands.messages(sent.clone()).await.expect("messages");
+            let mut rows = commands
+                .messages(sent.clone(), false)
+                .await
+                .expect("messages");
             rows.remove(0).reactions
         };
 
@@ -2522,9 +2566,73 @@ mod tests {
             .expect("react");
 
         // Then
-        let rows = commands.messages(sent).await.expect("messages");
+        let rows = commands.messages(sent, true).await.expect("messages");
         let texts: Vec<Option<String>> = rows.into_iter().map(|row| row.text).collect();
         assert_eq!(texts, [Some("hi".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn messages__should_give_an_unattached_reaction_a_row_only_when_asked() {
+        // Given: a reaction to a message this conversation does not hold
+        let commands = commands("reaction-unattached");
+        let bob = add(&commands, 25, "Bob").await;
+        let sent = commands
+            .send_message(None, Some(vec![bob.id]), None, "hi".to_string(), None)
+            .await
+            .expect("send");
+        let stray = reaction_body("👍", "to", MessageId([9; 32]));
+        commands
+            .send_message(Some(sent.clone()), None, None, stray.clone(), None)
+            .await
+            .expect("send");
+        let texts = async |unattached| {
+            let rows = commands.messages(sent.clone(), unattached).await;
+            let rows = rows.expect("messages").into_iter();
+            rows.filter_map(|row| row.text).collect::<Vec<_>>()
+        };
+
+        // When
+        let hidden = texts(false).await;
+        let shown = texts(true).await;
+
+        // Then
+        assert_eq!(hidden, ["hi"]);
+        assert_eq!(shown, ["hi".to_string(), stray]);
+    }
+
+    #[tokio::test]
+    async fn messages__should_nest_a_reaction_to_a_reaction_and_stop_at_the_depth() {
+        // Given: my message to bob, and a chain of reactions, each to the last
+        let commands = commands("reaction-nested");
+        let bob = add(&commands, 26, "Bob").await;
+        let sent = commands
+            .send_message(None, Some(vec![bob.id]), None, "hi".to_string(), None)
+            .await
+            .expect("send");
+        let chain = async || {
+            let mut rows = commands.messages(sent.clone(), false).await.expect("rows");
+            let mut level = rows.remove(0).reactions;
+            let mut ids = Vec::new();
+            while let Some(reaction) = level.pop() {
+                ids.push(reaction.id);
+                level = reaction.reactions;
+            }
+            ids
+        };
+
+        // When
+        let mut target = sent.clone();
+        for _ in 0..REACTION_DEPTH + 3 {
+            commands
+                .react(sent.clone(), target, "👍".to_string(), false)
+                .await
+                .expect("react");
+            let next = chain().await.pop().expect("a reaction");
+            target = next;
+        }
+
+        // Then
+        assert_eq!(chain().await.len(), REACTION_DEPTH + 1);
     }
 
     /// The code of a device calling itself `name`, reachable nowhere real.

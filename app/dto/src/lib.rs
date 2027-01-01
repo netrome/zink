@@ -460,6 +460,8 @@ pub struct Reaction {
     pub mine: bool,
     /// The message that made it, hex — what a reaction to it would target.
     pub id: String,
+    /// The reactions standing on this one, oldest first.
+    pub reactions: Vec<Reaction>,
 }
 
 /// One unknown member of a conversation — the "a wild key appeared"

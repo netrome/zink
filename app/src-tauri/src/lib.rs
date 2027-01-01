@@ -424,8 +424,9 @@ async fn conversations_with(
 async fn messages(
     commands: State<'_, Shared>,
     conversation: String,
+    unattached: bool,
 ) -> Result<Vec<Message>, String> {
-    commands.messages(conversation).await
+    commands.messages(conversation, unattached).await
 }
 
 #[tauri::command]

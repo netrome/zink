@@ -7,7 +7,7 @@ use zink_app_dto::{AppState, ConversationMembers, Key, Message, OutgoingImage, U
 
 use crate::icons::{self, Glyph, IconButton};
 use crate::picker::{PeoplePicker, picked};
-use crate::reactions::{Chips, ReactionSheet};
+use crate::reactions::{Chips, ReactionSheet, Switch, descend};
 use crate::{avatar_data_url, image, invoke};
 
 /// Fetch one blob of a stored message as a display-ready data URL.
@@ -236,11 +236,17 @@ pub(crate) fn ChatView(
         }
     });
 
-    // Reactions (project 17): the message whose sheet is open, and the
-    // one act — add mine, or take it back.
-    let reacting = RwSignal::new(None::<String>);
+    // Reactions (project 17): where the open sheet stands — a message's id,
+    // then the ids of reactions followed down from it — and the one act:
+    // add mine, or take it back. A reaction to a message shows in the chat,
+    // so the sheet closes; one to a reaction shows only in the sheet.
+    let reacting = RwSignal::new(Vec::<String>::new());
     let react = move |message: String, emoji: String, remove: bool| {
-        reacting.set(None);
+        reacting.update(|path| {
+            if path.len() <= 1 {
+                path.clear();
+            }
+        });
         let id = conversation.get_value();
         spawn_local(async move {
             #[derive(Serialize)]
@@ -840,7 +846,7 @@ pub(crate) fn ChatView(
                                             class="react-button"
                                             title="react"
                                             aria-label="react"
-                                            on:click=move |_| reacting.set(Some(sheet_id.clone()))
+                                            on:click=move |_| reacting.set(vec![sheet_id.clone()])
                                         >
                                             <Glyph icon=icons::REACT />
                                         </button>
@@ -871,18 +877,31 @@ pub(crate) fn ChatView(
                 />
             </div>
             {move || {
-                let id = reacting.get()?;
-                let reactions = messages.with(|messages| {
-                    messages
-                        .iter()
-                        .find(|message| message.id == id)
-                        .map(|message| message.reactions.clone())
+                let path = reacting.get();
+                let (message, path) = path.split_first()?;
+                let (target, on, reactions, depth) = messages.with(|messages| {
+                    let message = messages.iter().find(|row| row.id == *message)?;
+                    let (trail, reactions) = descend(&message.reactions, path);
+                    let on = trail.last().map(|on| (on.emoji.clone(), on.by.clone()));
+                    let target = trail.last().map_or(&message.id, |on| &on.id).clone();
+                    Some((target, on, reactions.to_vec(), trail.len()))
                 })?;
+                let open = Switch::ReactToReactions.on().then(|| {
+                    Callback::new(move |id: String| {
+                        reacting.update(|path| {
+                            path.truncate(depth + 1);
+                            path.push(id);
+                        })
+                    })
+                });
                 Some(view! {
                     <ReactionSheet
                         reactions=reactions
-                        toggle=move |emoji, remove| react(id.clone(), emoji, remove)
-                        close=move || reacting.set(None)
+                        on=on
+                        toggle=move |emoji, remove| react(target.clone(), emoji, remove)
+                        open=open
+                        up=move || reacting.update(|path| path.truncate(depth))
+                        close=move || reacting.set(Vec::new())
                     />
                 })
             }}
