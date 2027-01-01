@@ -4,6 +4,7 @@
 
 mod chat;
 mod chats;
+mod crop;
 mod draft;
 mod icons;
 mod image;

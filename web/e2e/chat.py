@@ -151,17 +151,19 @@ class Browser:
         if not filled:
             self.fail(f"has no input {placeholder!r}")
 
-    def pick_photo(self, colour):
-        """Choose a plain `colour` picture in the page's file input, and wait
-        for it to show."""
+    def pick_photo(self, *stripes):
+        """Choose a picture in the page's file input, of square upright
+        `stripes` side by side, and wait for the crop sheet."""
         picked = self.js_async(
-            "const [colour, done] = arguments;"
+            "const [stripes, done] = arguments;"
             "const input = document.querySelector('input[type=file]');"
             "if (!input) return done(false);"
             "const canvas = document.createElement('canvas');"
-            "canvas.width = canvas.height = 64;"
+            "canvas.width = 300 * stripes.length; canvas.height = 300;"
             "const pen = canvas.getContext('2d');"
-            "pen.fillStyle = colour; pen.fillRect(0, 0, 64, 64);"
+            "stripes.forEach((colour, at) => {"
+            "  pen.fillStyle = colour; pen.fillRect(300 * at, 0, 300, 300);"
+            "});"
             "canvas.toBlob(blob => {"
             "  const files = new DataTransfer();"
             "  files.items.add(new File([blob], 'photo.png', {type: 'image/png'}));"
@@ -169,11 +171,68 @@ class Browser:
             "  input.dispatchEvent(new Event('change', {bubbles: true}));"
             "  done(true);"
             "});",
-            colour,
+            stripes,
         )
         if not picked:
             self.fail("has no file input")
+        self.wait_until("return !!document.querySelector('.crop-frame canvas')", "did not offer to crop")
+
+    def use_photo(self):
+        self.click("use photo")
+        self.wait_until("return !document.querySelector('.crop-frame')", "kept the crop sheet up")
         self.wait_until("return !!document.querySelector('img.portrait')", "did not show the photo")
+
+    def drag_photo(self, frames):
+        """Drag the picture in the crop sheet sideways with a finger, by
+        this many times the frame's width."""
+        left, top, side = self.js(
+            "const { left, top, width } ="
+            " document.querySelector('.crop-frame canvas').getBoundingClientRect();"
+            "return [left, top, width];"
+        )
+        start = left + side * (0.1 if frames > 0 else 0.9)
+
+        def move(x, duration):
+            at = {"x": round(x), "y": round(top + side / 2)}
+            return {"type": "pointerMove", "duration": duration, "origin": "viewport", **at}
+
+        finger = {
+            "type": "pointer",
+            "id": "finger",
+            "parameters": {"pointerType": "touch"},
+            "actions": [
+                move(start, 0),
+                {"type": "pointerDown", "button": 0},
+                move(start + side * frames, 200),
+                {"type": "pointerUp", "button": 0},
+            ],
+        }
+        webdriver("POST", f"/session/{self.session}/actions", {"actions": [finger]})
+
+    def portrait(self):
+        """The photo on the page: its width, height, and the colours at its
+        left edge, middle and right edge, each named by its strongest part."""
+        return self.js_async(
+            "const done = arguments[arguments.length - 1];"
+            "const photo = document.querySelector('img.portrait');"
+            "photo.decode().then(() => {"
+            "  const [width, height] = [photo.naturalWidth, photo.naturalHeight];"
+            "  const canvas = document.createElement('canvas');"
+            "  canvas.width = width; canvas.height = height;"
+            "  const pen = canvas.getContext('2d');"
+            "  pen.drawImage(photo, 0, 0);"
+            "  const colour = x => {"
+            "    const rgb = [...pen.getImageData(x, height / 2, 1, 1).data].slice(0, 3);"
+            "    return ['red', 'lime', 'blue'][rgb.indexOf(Math.max(...rgb))];"
+            "  };"
+            "  done([width, height, colour(2), colour(width / 2), colour(width - 3)]);"
+            "}, e => done('threw: ' + e));"
+        )
+
+    def portrait_must_be(self, *expected):
+        found = self.portrait()
+        if found != list(expected):
+            self.fail(f"has a photo of {found}, not {list(expected)}")
 
     def wait_until(self, script, what, seconds=30):
         deadline = time.time() + seconds
@@ -631,6 +690,7 @@ bob.open_person("carol")
 bob.click("edit")
 bob.wait_for("only you see this")
 bob.pick_photo("purple")
+bob.use_photo()
 bob.click("save")
 bob.wait_for("shared with friends")
 bob.click("shared with friends")
@@ -839,6 +899,7 @@ alice.click("edit")
 alice.wait_for("only you see this")
 alice.fill("name", "robert")
 alice.pick_photo("teal")
+alice.use_photo()
 alice.click("save")
 
 # Then: his page has both, and still says what he calls himself
@@ -866,13 +927,41 @@ alice.click("edit")
 alice.wait_for("your contacts see this")
 alice.fill("name", "alicia")
 alice.fill("phone, laptop", "tablet")
-alice.pick_photo("orange")
+
+# And: picks a wide picture, which starts on its middle
+alice.pick_photo("red", "lime", "blue")
+alice.use_photo()
+alice.portrait_must_be(256, 256, "lime", "lime", "lime")
+
+# And: picks it again, thinks better of it, and the photo stays
+alice.pick_photo("red", "lime", "blue")
+alice.drag_photo(-0.8)
+alice.click("cancel")
+alice.wait_until("return !document.querySelector('.crop-frame')", "kept the crop sheet up")
+alice.portrait_must_be(256, 256, "lime", "lime", "lime")
+
+# And: drags half way to the next stripe, zooms in, and then drags past the
+# end of the picture
+alice.pick_photo("red", "lime", "blue")
+alice.drag_photo(0.5)
+alice.use_photo()
+alice.portrait_must_be(256, 256, "red", alice.portrait()[3], "lime")
+alice.pick_photo("red", "lime", "blue")
+alice.js(
+    "const zoom = document.querySelector('.crop-zoom input');"
+    "zoom.value = zoom.max; zoom.dispatchEvent(new Event('input', {bubbles: true}));"
+)
+for _ in range(16):
+    alice.drag_photo(0.8)
+alice.use_photo()
+alice.portrait_must_be(38, 38, "red", "red", "red")
 alice.click("save")
 
 # Then: her page has all three, and her relays are as they were
 alice.wait_for("alicia")
 alice.wait_for("tablet")
 alice.wait_until("return !!document.querySelector('img.portrait')", "lost her new photo")
+alice.portrait_must_be(38, 38, "red", "red", "red")
 alice.open_settings()
 alice.wait_for(RELAY_NAME)
 alice.wait_for(CLOSED_RELAY_NAME)

@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde::de::IgnoredAny;
 use zink_app_dto::{AppState, PersonPage};
 
+use crate::crop::CropSheet;
 use crate::icons::{self, IconButton};
 use crate::nav::Whom;
 use crate::{NoArgs, avatar_data_url, image, invoke};
@@ -97,6 +98,8 @@ pub(crate) fn EditView(
     let device_label = RwSignal::new(String::new());
     let shown_photo = RwSignal::new(None::<String>);
     let photo = RwSignal::new(PhotoEdit::Keep);
+    // A picked picture, while its square is being chosen.
+    let cropping = RwSignal::new_local(None::<web_sys::ImageBitmap>);
     let saving = RwSignal::new(false);
 
     spawn_local(async move {
@@ -122,15 +125,19 @@ pub(crate) fn EditView(
         let Some(file) = input.files().and_then(|files| files.get(0)) else {
             return;
         };
+        // Or picking the same file again, after a cancel, is no change.
+        input.set_value("");
         spawn_local(async move {
-            match image::prepare_avatar(&file).await {
-                Ok((b64, preview)) => {
-                    photo.set(PhotoEdit::Set(b64));
-                    shown_photo.set(Some(preview));
-                }
+            match image::decode(&file).await {
+                Ok(bitmap) => cropping.set(Some(bitmap)),
                 Err(e) => err(e),
             }
         });
+    };
+    let cropped = move |(b64, preview): (String, String)| {
+        photo.set(PhotoEdit::Set(b64));
+        shown_photo.set(Some(preview));
+        cropping.set(None);
     };
     let use_theirs = move |_| {
         photo.set(PhotoEdit::UseTheirs);
@@ -223,6 +230,20 @@ pub(crate) fn EditView(
                             <button disabled=move || saving.get() on:click=save>
                                 "save"
                             </button>
+                        }
+                    })
+            }}
+            {move || {
+                cropping
+                    .get()
+                    .map(|bitmap| {
+                        view! {
+                            <CropSheet
+                                bitmap=bitmap
+                                done=cropped
+                                cancel=move || cropping.set(None)
+                                err=err
+                            />
                         }
                     })
             }}

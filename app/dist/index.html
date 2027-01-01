@@ -167,6 +167,21 @@
     .sheet { width: 100%; max-width: 30rem; max-height: 70dvh; overflow-y: auto;
              background: var(--surface); border-radius: var(--radius) var(--radius) 0 0;
              padding: .8rem .8rem calc(.8rem + env(safe-area-inset-bottom)); }
+    /* The crop sheet (project 18): the circle is what an avatar shows, the
+       dimmed corners are stored with it. */
+    /* As tall as the controls under it leave room for, sideways too. */
+    .sheet:has(.crop-frame) { max-height: 100dvh; }
+    .crop-frame { position: relative; width: min(100%, 20rem, 100dvh - 14rem); margin: 0 auto .6rem;
+                  overflow: hidden; border-radius: var(--radius-sm); }
+    .crop-frame::after { content: ""; position: absolute; inset: 0; border-radius: 50%;
+                         box-shadow: 0 0 0 50vmax rgba(0,0,0,.55); pointer-events: none; }
+    /* Black behind a transparent picture, as its JPEG will have. */
+    .crop-frame canvas { display: block; width: 100%; aspect-ratio: 1; background: #000;
+                         cursor: grab; touch-action: none; }
+    .crop-frame canvas:active { cursor: grabbing; }
+    .crop-zoom input { padding: 0; border: none; background: transparent;
+                       min-height: var(--tap); accent-color: var(--accent); }
+    .crop-actions { display: flex; gap: .5rem; }
     .quick { display: flex; justify-content: space-between; gap: .3rem; }
     .quick button { width: var(--tap); padding: 0; margin: 0; font-size: 1.375rem; }
     .reacted { display: flex; align-items: center; gap: .6rem; min-height: var(--tap); }
