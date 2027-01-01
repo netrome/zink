@@ -4,12 +4,13 @@
 //! protocol carries opaque bytes, as always.
 //!
 //! ```text
-//! 👍 to "So here's the plan, 1. you enter the rear…" zink:msg:<id>     add
-//! 👍 fro "So here's the plan, 1. you enter the rear…" zink:msg:<id>    remove
+//! 👍 to "So here's the plan, 1. you enter the rea…" zink:msg:<id>     add
+//! 👍 fro "So here's the plan, 1. you enter the rea…" zink:msg:<id>    remove
 //! ```
 //!
 //! `<id>` is the target's message id, base64url without padding. The
-//! quote is for human readers and is never read back.
+//! quote is for human readers and is never read back. The convention and
+//! the fold are set out in `docs/design/reactions.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

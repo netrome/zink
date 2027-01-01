@@ -36,7 +36,8 @@ Delivery: [mailbox-rendezvous-push.md](./design/mailbox-rendezvous-push.md) ·
 [relay-lifecycle.md](./design/relay-lifecycle.md).
 Client & data: [client-core.md](./design/client-core.md) ·
 [dag-store.md](./design/dag-store.md) · [transport.md](./design/transport.md) ·
-[ui-design-system.md](./design/ui-design-system.md).
+[ui-design-system.md](./design/ui-design-system.md) ·
+[reactions.md](./design/reactions.md).
 
 ## [decisions/](./decisions/) — ADRs
 

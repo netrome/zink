@@ -86,8 +86,8 @@ CLI.
   text. *React to reactions*: the `Reaction` DTO carries what stands on it;
   the sheet lists one entry per reaction with tiny chips, a tap opens it one
   level down with a way back, and reacting there keeps the sheet open.
-- [ ] **Docs.** `docs/design/reactions.md`: the convention and the fold rule,
-  for other client authors.
+- [x] **Docs.** 2027-01-01. [`docs/design/reactions.md`](../../design/reactions.md):
+  the form, the fold, what a reaction should not do, and why.
 
 ## Non-goals
 
