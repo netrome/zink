@@ -34,8 +34,9 @@ stored, and no new dependency.
   *(`app/ui/src/crop.rs`; drawing and encoding in `image.rs`. Run in
   `web/e2e` with touch drags: centred, half way across, zoomed into a corner,
   and cancelled.)*
-- [ ] **S2 · Onboarding.** The same sheet on first run; `prepare_avatar` goes.
-  ui-design-system.md describes the sheet.
+- [x] **S2 · Onboarding.** 2027-01-01. The same sheet on first run, behind
+  the edit screen's button; `prepare_avatar` is gone. ui-design-system.md
+  describes the sheet. *(Run in `web/e2e`; not on a phone.)*
 
 ## Non-goals
 

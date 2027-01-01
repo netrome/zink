@@ -6,8 +6,9 @@ use zink_app_dto::{
     is_contact_code,
 };
 
+use crate::crop::{self, CropSheet};
+use crate::invoke;
 use crate::scanner::{ScanOverlay, Scanner};
-use crate::{image, invoke};
 
 /// First-run onboarding (U7): a calm name → relay → your-code sequence, one
 /// question per step and no tab bar, replacing the drop-into-the-full-Me-screen
@@ -85,16 +86,9 @@ pub(crate) fn OnboardingView(
 
     // Optional avatar (D1d): stored + claimed now; it pushes once a relay
     // exists (the app-startup re-push covers the gap).
-    let pick_avatar = move |ev: leptos::ev::Event| {
-        let input = event_target::<web_sys::HtmlInputElement>(&ev);
-        let Some(file) = input.files().and_then(|files| files.get(0)) else {
-            return;
-        };
+    let picked = RwSignal::new_local(None);
+    let set_avatar = move |(b64, preview): (String, String)| {
         spawn_local(async move {
-            let (b64, preview) = match image::prepare_avatar(&file).await {
-                Ok(prepared) => prepared,
-                Err(e) => return err(e),
-            };
             #[derive(Serialize)]
             struct Args<'a> {
                 image: &'a str,
@@ -397,9 +391,13 @@ pub(crate) fn OnboardingView(
                                     .get()
                                     .map(|url| view! { <img class="avatar avatar-lg" src=url /> })
                             }}
-                            <label class="dim">
-                                "add a photo (optional): "
-                                <input type="file" accept="image/*" on:change=pick_avatar />
+                            <label class="button secondary">
+                                "add a photo (optional)"
+                                <input
+                                    type="file"
+                                    accept="image/*"
+                                    on:change=move |ev| crop::pick(&ev, picked, err)
+                                />
                             </label>
                         </div>
                         <button on:click=move |_| {
@@ -543,6 +541,7 @@ pub(crate) fn OnboardingView(
                         .into_any()
                 }
             }}
+            <CropSheet picked=picked done=set_avatar err=err />
             <ScanOverlay scanner=scanner hint="point the camera at a relay's or a friend's QR" />
         </main>
     }

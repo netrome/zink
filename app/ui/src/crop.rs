@@ -3,9 +3,54 @@
 
 use leptos::html::Canvas;
 use leptos::prelude::*;
-use web_sys::{ImageBitmap, PointerEvent};
+use leptos::task::spawn_local;
+use web_sys::{HtmlInputElement, ImageBitmap, PointerEvent};
 
 use crate::image::{self, Square};
+
+/// A picked picture, while its square is being chosen.
+pub(crate) type Picked = RwSignal<Option<ImageBitmap>, LocalStorage>;
+
+/// Take the picture a file input was just given.
+pub(crate) fn pick(ev: &leptos::ev::Event, picked: Picked, err: impl Fn(String) + 'static) {
+    let input = event_target::<HtmlInputElement>(ev);
+    let Some(file) = input.files().and_then(|files| files.get(0)) else {
+        return;
+    };
+    // Or picking the same file again, after a cancel, is no change.
+    input.set_value("");
+    spawn_local(async move {
+        match image::decode(&file).await {
+            Ok(bitmap) => picked.set(Some(bitmap)),
+            Err(e) => err(e),
+        }
+    });
+}
+
+/// The sheet that crops a picked picture, up for as long as there is one.
+#[component]
+pub(crate) fn CropSheet(
+    picked: Picked,
+    /// Gets the photo: base64 to send, and a data URL to show.
+    done: impl Fn((String, String)) + Copy + Send + 'static,
+    err: impl Fn(String) + Copy + Send + 'static,
+) -> impl IntoView {
+    move || {
+        picked.get().map(|bitmap| {
+            view! {
+                <Cropper
+                    bitmap=bitmap
+                    done=move |photo| {
+                        done(photo);
+                        picked.set(None);
+                    }
+                    cancel=move || picked.set(None)
+                    err=err
+                />
+            }
+        })
+    }
+}
 
 /// How far in the slider goes: enough for one face in a group.
 const MAX_ZOOM: f64 = 8.0;
@@ -93,9 +138,8 @@ struct Drag {
 
 /// Drag and zoom a picture under a circle, then use what the frame holds.
 #[component]
-pub(crate) fn CropSheet(
+fn Cropper(
     bitmap: ImageBitmap,
-    /// Gets the photo: base64 to send, and a data URL to show.
     done: impl Fn((String, String)) + Copy + Send + 'static,
     cancel: impl Fn() + Copy + Send + 'static,
     err: impl Fn(String) + Copy + Send + 'static,

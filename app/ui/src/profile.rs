@@ -9,10 +9,10 @@ use serde::Serialize;
 use serde::de::IgnoredAny;
 use zink_app_dto::{AppState, PersonPage};
 
-use crate::crop::CropSheet;
+use crate::crop::{self, CropSheet};
 use crate::icons::{self, IconButton};
 use crate::nav::Whom;
-use crate::{NoArgs, avatar_data_url, image, invoke};
+use crate::{NoArgs, avatar_data_url, invoke};
 
 /// The top of a profile: photo, name, one line under it.
 #[component]
@@ -98,8 +98,7 @@ pub(crate) fn EditView(
     let device_label = RwSignal::new(String::new());
     let shown_photo = RwSignal::new(None::<String>);
     let photo = RwSignal::new(PhotoEdit::Keep);
-    // A picked picture, while its square is being chosen.
-    let cropping = RwSignal::new_local(None::<web_sys::ImageBitmap>);
+    let picked = RwSignal::new_local(None);
     let saving = RwSignal::new(false);
 
     spawn_local(async move {
@@ -120,24 +119,9 @@ pub(crate) fn EditView(
         }
     });
 
-    let pick = move |ev: leptos::ev::Event| {
-        let input = event_target::<web_sys::HtmlInputElement>(&ev);
-        let Some(file) = input.files().and_then(|files| files.get(0)) else {
-            return;
-        };
-        // Or picking the same file again, after a cancel, is no change.
-        input.set_value("");
-        spawn_local(async move {
-            match image::decode(&file).await {
-                Ok(bitmap) => cropping.set(Some(bitmap)),
-                Err(e) => err(e),
-            }
-        });
-    };
     let cropped = move |(b64, preview): (String, String)| {
         photo.set(PhotoEdit::Set(b64));
         shown_photo.set(Some(preview));
-        cropping.set(None);
     };
     let use_theirs = move |_| {
         photo.set(PhotoEdit::UseTheirs);
@@ -188,7 +172,7 @@ pub(crate) fn EditView(
                                 <Portrait photo=shown_photo name=before.name.clone() />
                                 <label class="button secondary">
                                     "choose a photo"
-                                    <input type="file" accept="image/*" on:change=pick />
+                                    <input type="file" accept="image/*" on:change=move |ev| crop::pick(&ev, picked, err) />
                                 </label>
                                 {move || {
                                     can_use_theirs()
@@ -233,20 +217,7 @@ pub(crate) fn EditView(
                         }
                     })
             }}
-            {move || {
-                cropping
-                    .get()
-                    .map(|bitmap| {
-                        view! {
-                            <CropSheet
-                                bitmap=bitmap
-                                done=cropped
-                                cancel=move || cropping.set(None)
-                                err=err
-                            />
-                        }
-                    })
-            }}
+            <CropSheet picked=picked done=cropped err=err />
         </main>
     }
 }

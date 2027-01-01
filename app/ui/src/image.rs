@@ -30,13 +30,6 @@ pub async fn prepare(file: &Blob) -> Result<(OutgoingImage, String), String> {
     ))
 }
 
-/// Downscale a picked image into an avatar-sized JPEG (D1d):
-/// (base64 without prefix, preview data URL).
-pub async fn prepare_avatar(file: &Blob) -> Result<(String, String), String> {
-    let bitmap = decode(file).await?;
-    encode_scaled(&bitmap, AVATAR_MAX_PX)
-}
-
 /// Decode a picked image file.
 pub async fn decode(file: &Blob) -> Result<ImageBitmap, String> {
     let promise = web_sys::window()

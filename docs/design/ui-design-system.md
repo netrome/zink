@@ -202,6 +202,13 @@ edits my lens, for me what I claim, and the screen says who sees the change.
 Under a contact's name is the name they give themself, when it differs; under
 mine, this device's label. A stranger has no ✎.
 
+**Every picked profile photo goes through the crop sheet**
+(`app/ui/src/crop.rs`; project 18), on the edit screen and on first run: drag
+to move, a slider to zoom, a circle showing what an avatar shows. Only the
+framed square is encoded, so the rest of the picture never leaves the device.
+It is not a screen in the history, since there is no stored picture to come
+back to; back leaves the screen under it.
+
 **A person page's front is who they are to me and what needs my attention**
 (`app/ui/src/person.rs`): the header, **message**, disavowal warnings, a
 sibling device's conflicting rename, a stranger's add / ask / ignore.

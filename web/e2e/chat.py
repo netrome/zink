@@ -177,10 +177,10 @@ class Browser:
             self.fail("has no file input")
         self.wait_until("return !!document.querySelector('.crop-frame canvas')", "did not offer to crop")
 
-    def use_photo(self):
+    def use_photo(self, shown_at="img.portrait"):
         self.click("use photo")
         self.wait_until("return !document.querySelector('.crop-frame')", "kept the crop sheet up")
-        self.wait_until("return !!document.querySelector('img.portrait')", "did not show the photo")
+        self.wait_until(f"return !!document.querySelector('{shown_at}')", "did not show the photo")
 
     def drag_photo(self, frames):
         """Drag the picture in the crop sheet sideways with a finger, by
@@ -268,12 +268,18 @@ class Browser:
         )
         write_video(path, base64.b64decode(luma))
 
-    def set_up(self, name, relays=(), film_code_to=None, scan_friend=None):
-        """First run: name, relays, done. The relays are `relays`, or those
+    def set_up(self, name, relays=(), film_code_to=None, scan_friend=None, with_photo=False):
+        """First run: name, relays, done. The photo is the left end of a
+        wide red, lime and blue picture. The relays are `relays`, or those
         of the friend whose code the camera shows, as far as they will have
         us. Returns this device's `ZINK:` code."""
         self.wait_for("continue")
         self.fill("your name", name)
+        if with_photo:
+            self.pick_photo("red", "lime", "blue")
+            self.drag_photo(0.8)
+            self.drag_photo(0.8)
+            self.use_photo(shown_at="img.avatar-lg")
         self.click("continue")
         self.wait_for("your relay")
         for relay in relays:
@@ -1035,11 +1041,16 @@ print("ok: the diagnostics page")
 relay_on_camera = os.path.join(WORK, "relay.y4m")
 film_relay_code(os.path.join(WORK, "closed.log"), relay_on_camera)
 second = Browser("alice's laptop", camera_shows=relay_on_camera)
-second.set_up("alice laptop", relays=[RELAY])
+second.set_up("alice laptop", relays=[RELAY], with_photo=True)
 
-# When: she scans it, first where a device's code is wanted
+# Then: the photo cropped during setup is hers
 second.click("Me")
 second.wait_for("show my code")
+second.wait_until("return !!document.querySelector('img.portrait')", "has no photo from setup")
+second.portrait_must_be(256, 256, "red", "red", "red")
+print("ok: a photo cropped during setup")
+
+# When: she scans it, first where a device's code is wanted
 second.click("devices")
 second.click("link a device")
 second.click("scan its QR")
