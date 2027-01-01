@@ -11,7 +11,7 @@ source of truth for *what* each target needs; the flake just assembles it.
 ## 0. Nix (recommended on NixOS / any machine with Nix + flakes)
 
 `flake.nix` pins the whole toolchain via `rust-toolchain.toml` and
-`flake.lock` — same Rust (1.97, edition 2024), same `wasm-bindgen` 0.2.126,
+`flake.lock` — same Rust (1.101, edition 2024), same `wasm-bindgen` 0.2.126,
 same Android SDK 34 / NDK 27.1. Three shells, layered so the common case is
 light:
 

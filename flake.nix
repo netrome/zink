@@ -6,7 +6,7 @@
   # place; everything else comes from nixpkgs. No flake-utils — the tiny
   # forAllSystems helper below is all we need.
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";

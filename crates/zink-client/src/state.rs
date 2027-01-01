@@ -1524,10 +1524,8 @@ fn build_dag(
 /// tail is dropped like every advisory store — a lost confirmation renders
 /// as *no* confirmation, which is already the honest default (De7).
 fn parse_keys(bytes: Vec<u8>) -> BTreeSet<PublicKey> {
-    bytes
-        .chunks_exact(32)
-        .map(|chunk| PublicKey(chunk.try_into().expect("32 bytes")))
-        .collect()
+    let (keys, _damaged_tail) = bytes.as_chunks::<32>();
+    keys.iter().copied().map(PublicKey).collect()
 }
 
 /// A person entry name is exactly the raw id as 32 hex chars (`{:032x}`).
